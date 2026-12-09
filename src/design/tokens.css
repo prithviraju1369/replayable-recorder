@@ -1,0 +1,168 @@
+/* Generated from shared/design/tokens.json — do not edit by hand. */
+:root {
+  --qa-brand-50: #f4f3ff;
+  --qa-brand-100: #ebe9ff;
+  --qa-brand-200: #d8d4ff;
+  --qa-brand-300: #b9b0ff;
+  --qa-brand-400: #9385ff;
+  --qa-brand-500: #7362ff;
+  --qa-brand-600: #5b47f2;
+  --qa-brand-700: #4a36d6;
+  --qa-brand-800: #3c2cac;
+  --qa-brand-900: #2e2483;
+  --qa-brand-950: #1b154f;
+  --qa-neutral-0: #ffffff;
+  --qa-neutral-50: #fafafa;
+  --qa-neutral-100: #f4f4f5;
+  --qa-neutral-200: #e4e4e7;
+  --qa-neutral-300: #d4d4d8;
+  --qa-neutral-400: #a1a1aa;
+  --qa-neutral-500: #71717a;
+  --qa-neutral-600: #52525b;
+  --qa-neutral-700: #3f3f46;
+  --qa-neutral-800: #27272a;
+  --qa-neutral-900: #18181b;
+  --qa-neutral-950: #09090b;
+  --qa-success-fg: #047857;
+  --qa-success-bg: #ecfdf5;
+  --qa-success-border: #a7f3d0;
+  --qa-success-solid: #10b981;
+  --qa-warning-fg: #b45309;
+  --qa-warning-bg: #fffbeb;
+  --qa-warning-border: #fde68a;
+  --qa-warning-solid: #f59e0b;
+  --qa-danger-fg: #be123c;
+  --qa-danger-bg: #fff1f2;
+  --qa-danger-border: #fecdd3;
+  --qa-danger-solid: #e11d48;
+  --qa-info-fg: #0369a1;
+  --qa-info-bg: #f0f9ff;
+  --qa-info-border: #bae6fd;
+  --qa-info-solid: #0ea5e9;
+  --qa-status-recording: #f43f5e;
+  --qa-font-sans: "Inter Variable", Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --qa-font-mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+  --qa-text-xs: 11px;
+  --qa-text-sm: 12px;
+  --qa-text-md: 13px;
+  --qa-text-base: 14px;
+  --qa-text-lg: 16px;
+  --qa-text-xl: 20px;
+  --qa-text-2xl: 24px;
+  --qa-text-3xl: 30px;
+  --qa-weight-regular: 400;
+  --qa-weight-medium: 500;
+  --qa-weight-semibold: 600;
+  --qa-weight-bold: 700;
+  --qa-leading-tight: 1.25;
+  --qa-leading-normal: 1.5;
+  --qa-space-1: 4px;
+  --qa-space-2: 8px;
+  --qa-space-3: 12px;
+  --qa-space-4: 16px;
+  --qa-space-5: 20px;
+  --qa-space-6: 24px;
+  --qa-space-8: 32px;
+  --qa-space-10: 40px;
+  --qa-radius-sm: 6px;
+  --qa-radius-md: 8px;
+  --qa-radius-lg: 12px;
+  --qa-radius-xl: 16px;
+  --qa-radius-pill: 999px;
+  --qa-shadow-sm: 0 1px 2px rgba(9, 9, 11, 0.05);
+  --qa-shadow-md: 0 1px 2px rgba(9, 9, 11, 0.04), 0 6px 16px -6px rgba(9, 9, 11, 0.10);
+  --qa-shadow-lg: 0 2px 6px rgba(9, 9, 11, 0.05), 0 24px 48px -16px rgba(9, 9, 11, 0.22);
+  --qa-shadow-overlay: 0 12px 32px -8px rgba(0, 0, 0, 0.5), 0 0 0 1px rgba(255, 255, 255, 0.08);
+  --qa-focus-ring: 0 0 0 3px rgba(91, 71, 242, 0.32);
+  --qa-z-overlayRoot: 2147483647;
+  --qa-z-panel: 2147483646;
+  --qa-z-highlight: 2147483645;
+  --qa-z-pick: 2147483644;
+  --qa-surface-bg: #fafafa;
+  --qa-surface-card: #ffffff;
+  --qa-surface-raised: #f4f4f5;
+  --qa-surface-border: #e4e4e7;
+  --qa-surface-borderStrong: #d4d4d8;
+  --qa-surface-text: #09090b;
+  --qa-surface-textMuted: #5f5f69;
+  --qa-surface-textSubtle: #9a9aa3;
+  --qa-surface-inverse: #09090b;
+  --qa-accent-hover: #4a36d6;
+  --qa-accent-glow: rgba(91, 71, 242, 0.16);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --qa-surface-bg: #09090b;
+    --qa-surface-card: #111113;
+    --qa-surface-raised: #19191c;
+    --qa-surface-border: #232327;
+    --qa-surface-borderStrong: #33333a;
+    --qa-surface-text: #f4f4f5;
+    --qa-surface-textMuted: #a1a1aa;
+    --qa-surface-textSubtle: #71717a;
+    --qa-surface-inverse: #fafafa;
+    --qa-brand-50: #17143a;
+    --qa-brand-100: #1e1950;
+    --qa-brand-200: #2b2470;
+    --qa-brand-300: #3d3399;
+    --qa-brand-600: #6b59ff;
+    --qa-brand-700: #b4aaff;
+    --qa-brand-800: #d2ccff;
+    --qa-brand-900: #e6e2ff;
+    --qa-accent-hover: #7d6dff;
+    --qa-accent-glow: rgba(115, 98, 255, 0.22);
+    --qa-success-fg: #34d399;
+    --qa-success-bg: #052e22;
+    --qa-success-border: #065f46;
+    --qa-warning-fg: #fbbf24;
+    --qa-warning-bg: #2d1f05;
+    --qa-warning-border: #78350f;
+    --qa-danger-fg: #fb7185;
+    --qa-danger-bg: #33060f;
+    --qa-danger-border: #881337;
+    --qa-info-fg: #38bdf8;
+    --qa-info-bg: #04233a;
+    --qa-info-border: #075985;
+  }
+}
+:root[data-theme="dark"] {
+  --qa-surface-bg: #09090b;
+  --qa-surface-card: #111113;
+  --qa-surface-raised: #19191c;
+  --qa-surface-border: #232327;
+  --qa-surface-borderStrong: #33333a;
+  --qa-surface-text: #f4f4f5;
+  --qa-surface-textMuted: #a1a1aa;
+  --qa-surface-textSubtle: #71717a;
+  --qa-surface-inverse: #fafafa;
+  --qa-brand-50: #17143a;
+  --qa-brand-100: #1e1950;
+  --qa-brand-200: #2b2470;
+  --qa-brand-300: #3d3399;
+  --qa-brand-600: #6b59ff;
+  --qa-brand-700: #b4aaff;
+  --qa-brand-800: #d2ccff;
+  --qa-brand-900: #e6e2ff;
+  --qa-accent-hover: #7d6dff;
+  --qa-accent-glow: rgba(115, 98, 255, 0.22);
+  --qa-success-fg: #34d399;
+  --qa-success-bg: #052e22;
+  --qa-success-border: #065f46;
+  --qa-warning-fg: #fbbf24;
+  --qa-warning-bg: #2d1f05;
+  --qa-warning-border: #78350f;
+  --qa-danger-fg: #fb7185;
+  --qa-danger-bg: #33060f;
+  --qa-danger-border: #881337;
+  --qa-info-fg: #38bdf8;
+  --qa-info-bg: #04233a;
+  --qa-info-border: #075985;
+}
+
+/* Base element defaults every app opts into by importing this file */
+.qa-root, .qa-root * { box-sizing: border-box; }
+.qa-root { font-feature-settings: "cv11", "ss01"; }
+.qa-root { font-family: var(--qa-font-sans); font-size: var(--qa-text-base); line-height: var(--qa-leading-normal); color: var(--qa-surface-text); background: var(--qa-surface-bg); -webkit-font-smoothing: antialiased; }
+.qa-root :focus-visible { outline: none; box-shadow: var(--qa-focus-ring); }
+@media (prefers-reduced-motion: reduce) { .qa-root * { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; } }

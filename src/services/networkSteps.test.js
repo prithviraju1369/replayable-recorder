@@ -1,0 +1,74 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { triggerStepFor, groupByStep, groupTitle, sharedTrigger, repeatOf, requestCount } from './networkSteps.js';
+
+const LOG = {
+  1: { label: 'Go to shop.test/login', actionType: 'navigate' },
+  2: { label: 'Type "ada"', actionType: 'fill' },
+  3: { label: 'Click "Sign in"', actionType: 'click' },
+  4: { label: 'Check request POST /api/login', actionType: 'assert-network-request' },
+  5: { label: 'Arrive at /home', actionType: 'wait-for-url' },
+  6: { label: 'Wait 2 s', actionType: 'wait' },
+  7: { label: 'Click "Cart"', actionType: 'click' },
+};
+const ev = (id, anchorStep, ts, extra = {}) => ({ id, anchorStep, ts, url: `https://shop.test/api/${id}`, method: 'GET', ...extra });
+
+test('a trigger step is its own group', () => {
+  assert.deepEqual(triggerStepFor(3, LOG), { step: 3, label: 'Click "Sign in"' });
+});
+
+test('checks, arrivals and waits fold into the interaction before them', () => {
+  assert.equal(triggerStepFor(4, LOG).step, 3);
+  assert.equal(triggerStepFor(6, LOG).step, 3);
+  assert.equal(triggerStepFor(7, LOG).step, 7);
+});
+
+test('a step the log does not know keeps its number and has no label', () => {
+  assert.deepEqual(triggerStepFor(12, LOG), { step: 12, label: null });
+  assert.equal(groupTitle({ step: 12, label: null }), 'Step 12');
+  assert.deepEqual(triggerStepFor(undefined, {}), { step: 1, label: null });
+});
+
+test('the walk back stops at step 1', () => {
+  const log = { 1: { label: 'Wait 2 s', actionType: 'wait' } };
+  assert.equal(triggerStepFor(1, log).step, 1);
+});
+
+test('groups are in step order and a late response stays with the step that started it', () => {
+  const events = [
+    ev('cart', 7, 5000),
+    ev('profile', 6, 3000, { pageUrl: 'https://shop.test/home' }),
+    ev('login', 3, 2000, { pageUrl: 'https://shop.test/login' }),
+    ev('slow', 3, 1900, { pageUrl: 'https://shop.test/login' }),   // listed last, started first
+    ev('page', 1, 100),
+  ];
+  const groups = groupByStep(events, LOG);
+  assert.deepEqual(groups.map(g => g.step), [1, 3, 7]);
+  assert.deepEqual(groups[1].items.map(e => e.id), ['slow', 'login', 'profile']);
+  assert.deepEqual(groups[1].pages, ['shop.test/home', 'shop.test/login']);
+  assert.equal(groupTitle(groups[1]), 'Click "Sign in"');
+});
+
+test('the dialog names one trigger, or none when the selection spans steps', () => {
+  assert.deepEqual(sharedTrigger([ev('a', 3, 1), ev('b', 4, 2)], LOG), { step: 3, title: 'Click "Sign in"' });
+  assert.equal(sharedTrigger([ev('a', 3, 1), ev('b', 7, 2)], LOG), null);
+  assert.equal(sharedTrigger([], LOG), null);
+});
+
+test('steps that read the same are numbered over the whole recording', () => {
+  const log = { ...LOG, 8: { label: 'Click "Sign in"', actionType: 'click' }, 9: { label: 'Check request POST /api/login', actionType: 'assert-network-request' } };
+  assert.equal(repeatOf(3, 'Click "Sign in"', log), 1);
+  assert.equal(repeatOf(8, 'Click "Sign in"', log), 2);
+  assert.equal(repeatOf(7, 'Click "Cart"', log), null, 'unique words get no number');
+  const groups = groupByStep([ev('a', 3, 1), ev('b', 9, 2)], log);
+  assert.deepEqual(groups.map(groupTitle), ['Click "Sign in" (1st)', 'Click "Sign in" (2nd)'], 'a request during the check after the 2nd click is the 2nd click\'s');
+  // Filtering the list down to the second click still calls it the 2nd.
+  assert.equal(groupTitle(groupByStep([ev('b', 9, 2)], log)[0]), 'Click "Sign in" (2nd)');
+  assert.deepEqual(sharedTrigger([ev('b', 8, 2)], log), { step: 8, title: 'Click "Sign in" (2nd)' });
+});
+
+test('request counts say what they count', () => {
+  assert.equal(requestCount(1), '1 message');
+  assert.equal(requestCount(0), '0 messages');
+  assert.equal(requestCount(12), '12 messages');
+});

@@ -1,0 +1,43 @@
+@import './../design/tokens.css';
+@keyframes qa-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.4; } }
+#qa-capture-overlay * { box-sizing: border-box; margin: 0; padding: 0; }
+#qa-capture-overlay button { -webkit-appearance: none; appearance: none; }
+#qa-capture-overlay button:focus-visible, #qa-capture-overlay [role="checkbox"]:focus-visible { outline: 2px solid var(--qa-brand-400) !important; outline-offset: 1px; }
+#qa-capture-overlay input::placeholder { color: var(--qa-neutral-500); opacity: 1; }
+#qa-capture-overlay ::-webkit-scrollbar { width: 10px; height: 10px; }
+#qa-capture-overlay ::-webkit-scrollbar-thumb { background: var(--qa-neutral-400); border: 3px solid transparent; border-radius: 999px; background-clip: padding-box; opacity: 0.5; }
+#qa-capture-overlay ::-webkit-scrollbar-track { background: transparent; }
+
+/* The recording dot: the dot breathes, a ring spreads from it. */
+@keyframes qa-rec-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.55; }
+}
+@keyframes qa-rec-ring {
+  0% { transform: scale(0.5); opacity: 0.9; }
+  100% { transform: scale(1.6); opacity: 0; }
+}
+
+/* Menus, tooltips and the prompt bar open with a short ease-out. */
+@keyframes qa-pop-in {
+  from { opacity: 0; transform: translateY(-4px) scale(0.98); }
+  to { opacity: 1; transform: none; }
+}
+
+@keyframes qa-fade-in { from { opacity: 0; } to { opacity: 1; } }
+
+@keyframes qa-confirm-pulse {
+  0%, 100% { box-shadow: 0 0 8px var(--qa-brand-400); }
+  50% { box-shadow: 0 0 20px var(--qa-brand-500); }
+}
+
+@keyframes qa-dialog-slide {
+  from { opacity: 0; transform: translateY(-8px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes qa-spin { to { transform: rotate(360deg); } }
+
+@media (prefers-reduced-motion: reduce) {
+  #qa-capture-overlay, #qa-capture-overlay * { animation: none !important; transition: none !important; }
+}

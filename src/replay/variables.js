@@ -1,0 +1,70 @@
+// The backend substitutes {{VAR}} placeholders before it hands the steps to "Run in this
+// browser" (lib/variables.js there). A placeholder that is still in a step's value or url
+// when it gets here means the run has no such variable: the step is failed with the same
+// message the runner uses instead of typing the literal "{{PASSWORD}}" into the page.
+// Mirrors unresolvedVariable in the runner's engine/variables.js; change both.
+//
+// Only the placeholder form `{{ IDENT }}` counts: JSON specs and values that merely contain
+// braces are left alone. Network specs are inspected per JSON string field. A `dialog`
+// step's value is text the page produced, not input, so it is never inspected.
+const PLACEHOLDER = /\{\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*\}\}/g;
+// Several options of one list are kept as a JSON list of their words.
+const isSpec = (type, value) => JSON_SPEC_TYPES.has(type) || (type === 'select' && /^\s*\[/.test(String(value ?? '')));
+const JSON_SPEC_TYPES = new Set(['assert-network-request', 'assert-network-not-called', 'assert-element-has', 'assert-page', 'assert-list', 'assert-page-health', 'download', 'api-call', 'force-response', 'db-query', 'condition', 'email', 'assert-compare', 'browser', 'element', 'assert-browser']);
+const NOT_INSPECTED = new Set(['dialog']);
+// A step that DEFINES a name ("Remember a value"): its own spec is never read as using one.
+const DEFINING_TYPES = new Set(['remember']);
+
+// Values the run itself picks up on the way (`remember` steps, a network check's
+// `remember`) are not known to the backend: they are put into the steps that follow here,
+// when each one starts. The runner's substituteVariables (engine/variables.js), same rules:
+// `value` and `url`, a JSON spec field by field so a quote in a value cannot break it.
+function substituteString(text, variables) {
+  if (typeof text !== 'string' || !text.includes('{{')) return text;
+  return text.replace(PLACEHOLDER, (match, key) => (Object.prototype.hasOwnProperty.call(variables, key) ? String(variables[key] ?? '') : match));
+}
+function substituteDeep(node, variables) {
+  if (typeof node === 'string') return substituteString(node, variables);
+  if (Array.isArray(node)) return node.map(n => substituteDeep(n, variables));
+  if (node && typeof node === 'object') { const out = {}; for (const [k, v] of Object.entries(node)) out[k] = substituteDeep(v, variables); return out; }
+  return node;
+}
+export function substituteRemembered(action, remembered = {}) {
+  if (!action || !remembered || Object.keys(remembered).length === 0) return action;
+  const type = action.action_type ?? action.actionType;
+  const out = { ...action, url: substituteString(action.url, remembered) };
+  if (DEFINING_TYPES.has(type)) return out;
+  if (isSpec(type, action.value) && typeof action.value === 'string' && action.value.includes('{{')) {
+    try { out.value = JSON.stringify(substituteDeep(JSON.parse(action.value), remembered)); } catch { out.value = substituteString(action.value, remembered); }
+  } else out.value = substituteString(action.value, remembered);
+  return out;
+}
+
+function firstUnresolved(text, variables) {
+  if (typeof text !== 'string' || !text.includes('{{')) return null;
+  for (const m of text.matchAll(PLACEHOLDER)) {
+    if (!Object.prototype.hasOwnProperty.call(variables, m[1])) return m[1];
+  }
+  return null;
+}
+function firstUnresolvedDeep(node, variables) {
+  if (typeof node === 'string') return firstUnresolved(node, variables);
+  if (Array.isArray(node)) { for (const n of node) { const u = firstUnresolvedDeep(n, variables); if (u) return u; } return null; }
+  if (node && typeof node === 'object') { for (const v of Object.values(node)) { const u = firstUnresolvedDeep(v, variables); if (u) return u; } }
+  return null;
+}
+export function unresolvedVariable(action, variables = {}) {
+  if (!action) return null;
+  const vars = variables || {};
+  const type = action.action_type ?? action.actionType;
+  if (NOT_INSPECTED.has(type) || DEFINING_TYPES.has(type)) return firstUnresolved(action.url, vars);
+  let inValue = null;
+  if (isSpec(type, action.value) && typeof action.value === 'string' && action.value.includes('{{')) {
+    try { inValue = firstUnresolvedDeep(JSON.parse(action.value), vars); }
+    catch { inValue = firstUnresolved(action.value, vars); }
+  } else {
+    inValue = firstUnresolved(action.value, vars);
+  }
+  return inValue || firstUnresolved(action.url, vars);
+}
+export function unresolvedVariableMessage(name) { return `Variable {{${name}}} is not defined for this run`; }

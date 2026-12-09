@@ -1,0 +1,63 @@
+{
+  "_about": "Shared test vector for the Replayable step clipboard (replayable-steps:v1). The same file lives in the recorder (replayable-recorder/src/services/stepClipboard.vector.json) and the dashboard; both sides must decode `text` to `payload` and encode `payload` to a text whose last line equals `dataLine`. The readable \"Replayable step:\" lines may differ between sides.",
+  "payload": {
+    "v": 1,
+    "steps": [
+      {
+        "actionType": "click",
+        "url": "https://shop.example/",
+        "locatorType": "xpath",
+        "locatorValues": [
+          "//div[@role='dialog']//button[normalize-space(.)='Accept all cookies']",
+          "#consent-accept"
+        ],
+        "inputType": "button",
+        "value": null,
+        "visualCheckData": null,
+        "clickPoint": {
+          "x": 0.5,
+          "y": 0.5
+        },
+        "inLayer": true
+      },
+      {
+        "actionType": "fill",
+        "url": "https://shop.example/login",
+        "locatorType": "css",
+        "locatorValues": [
+          "[data-testid=\"email\"]"
+        ],
+        "inputType": "email",
+        "value": "zoë@example.com",
+        "visualCheckData": null,
+        "typed": true
+      },
+      {
+        "actionType": "fill",
+        "url": "https://shop.example/login",
+        "locatorType": "css",
+        "locatorValues": [
+          "[data-testid=\"password\"]"
+        ],
+        "inputType": "password",
+        "value": "{{PASSWORD}}",
+        "visualCheckData": null
+      },
+      {
+        "actionType": "assert-text-visible",
+        "url": "https://shop.example/account",
+        "locatorType": null,
+        "locatorValues": [],
+        "inputType": null,
+        "value": "Welcome back ✓",
+        "visualCheckData": null
+      }
+    ],
+    "from": {
+      "url": "https://shop.example/",
+      "title": "Shop — Home"
+    }
+  },
+  "dataLine": "replayable-steps:v1:eyJ2IjoxLCJzdGVwcyI6W3siYWN0aW9uVHlwZSI6ImNsaWNrIiwidXJsIjoiaHR0cHM6Ly9zaG9wLmV4YW1wbGUvIiwibG9jYXRvclR5cGUiOiJ4cGF0aCIsImxvY2F0b3JWYWx1ZXMiOlsiLy9kaXZbQHJvbGU9J2RpYWxvZyddLy9idXR0b25bbm9ybWFsaXplLXNwYWNlKC4pPSdBY2NlcHQgYWxsIGNvb2tpZXMnXSIsIiNjb25zZW50LWFjY2VwdCJdLCJpbnB1dFR5cGUiOiJidXR0b24iLCJ2YWx1ZSI6bnVsbCwidmlzdWFsQ2hlY2tEYXRhIjpudWxsLCJjbGlja1BvaW50Ijp7IngiOjAuNSwieSI6MC41fSwiaW5MYXllciI6dHJ1ZX0seyJhY3Rpb25UeXBlIjoiZmlsbCIsInVybCI6Imh0dHBzOi8vc2hvcC5leGFtcGxlL2xvZ2luIiwibG9jYXRvclR5cGUiOiJjc3MiLCJsb2NhdG9yVmFsdWVzIjpbIltkYXRhLXRlc3RpZD1cImVtYWlsXCJdIl0sImlucHV0VHlwZSI6ImVtYWlsIiwidmFsdWUiOiJ6b8OrQGV4YW1wbGUuY29tIiwidmlzdWFsQ2hlY2tEYXRhIjpudWxsLCJ0eXBlZCI6dHJ1ZX0seyJhY3Rpb25UeXBlIjoiZmlsbCIsInVybCI6Imh0dHBzOi8vc2hvcC5leGFtcGxlL2xvZ2luIiwibG9jYXRvclR5cGUiOiJjc3MiLCJsb2NhdG9yVmFsdWVzIjpbIltkYXRhLXRlc3RpZD1cInBhc3N3b3JkXCJdIl0sImlucHV0VHlwZSI6InBhc3N3b3JkIiwidmFsdWUiOiJ7e1BBU1NXT1JEfX0iLCJ2aXN1YWxDaGVja0RhdGEiOm51bGx9LHsiYWN0aW9uVHlwZSI6ImFzc2VydC10ZXh0LXZpc2libGUiLCJ1cmwiOiJodHRwczovL3Nob3AuZXhhbXBsZS9hY2NvdW50IiwibG9jYXRvclR5cGUiOm51bGwsImxvY2F0b3JWYWx1ZXMiOltdLCJpbnB1dFR5cGUiOm51bGwsInZhbHVlIjoiV2VsY29tZSBiYWNrIOKckyIsInZpc3VhbENoZWNrRGF0YSI6bnVsbH1dLCJmcm9tIjp7InVybCI6Imh0dHBzOi8vc2hvcC5leGFtcGxlLyIsInRpdGxlIjoiU2hvcCDigJQgSG9tZSJ9fQ",
+  "text": "Replayable step: Click “Accept all cookies”\nReplayable step: Type “zoë@example.com”\nReplayable step: Type “{{PASSWORD}}”\nReplayable step: Check text “Welcome back ✓”\nreplayable-steps:v1:eyJ2IjoxLCJzdGVwcyI6W3siYWN0aW9uVHlwZSI6ImNsaWNrIiwidXJsIjoiaHR0cHM6Ly9zaG9wLmV4YW1wbGUvIiwibG9jYXRvclR5cGUiOiJ4cGF0aCIsImxvY2F0b3JWYWx1ZXMiOlsiLy9kaXZbQHJvbGU9J2RpYWxvZyddLy9idXR0b25bbm9ybWFsaXplLXNwYWNlKC4pPSdBY2NlcHQgYWxsIGNvb2tpZXMnXSIsIiNjb25zZW50LWFjY2VwdCJdLCJpbnB1dFR5cGUiOiJidXR0b24iLCJ2YWx1ZSI6bnVsbCwidmlzdWFsQ2hlY2tEYXRhIjpudWxsLCJjbGlja1BvaW50Ijp7IngiOjAuNSwieSI6MC41fSwiaW5MYXllciI6dHJ1ZX0seyJhY3Rpb25UeXBlIjoiZmlsbCIsInVybCI6Imh0dHBzOi8vc2hvcC5leGFtcGxlL2xvZ2luIiwibG9jYXRvclR5cGUiOiJjc3MiLCJsb2NhdG9yVmFsdWVzIjpbIltkYXRhLXRlc3RpZD1cImVtYWlsXCJdIl0sImlucHV0VHlwZSI6ImVtYWlsIiwidmFsdWUiOiJ6b8OrQGV4YW1wbGUuY29tIiwidmlzdWFsQ2hlY2tEYXRhIjpudWxsLCJ0eXBlZCI6dHJ1ZX0seyJhY3Rpb25UeXBlIjoiZmlsbCIsInVybCI6Imh0dHBzOi8vc2hvcC5leGFtcGxlL2xvZ2luIiwibG9jYXRvclR5cGUiOiJjc3MiLCJsb2NhdG9yVmFsdWVzIjpbIltkYXRhLXRlc3RpZD1cInBhc3N3b3JkXCJdIl0sImlucHV0VHlwZSI6InBhc3N3b3JkIiwidmFsdWUiOiJ7e1BBU1NXT1JEfX0iLCJ2aXN1YWxDaGVja0RhdGEiOm51bGx9LHsiYWN0aW9uVHlwZSI6ImFzc2VydC10ZXh0LXZpc2libGUiLCJ1cmwiOiJodHRwczovL3Nob3AuZXhhbXBsZS9hY2NvdW50IiwibG9jYXRvclR5cGUiOm51bGwsImxvY2F0b3JWYWx1ZXMiOltdLCJpbnB1dFR5cGUiOm51bGwsInZhbHVlIjoiV2VsY29tZSBiYWNrIOKckyIsInZpc3VhbENoZWNrRGF0YSI6bnVsbH1dLCJmcm9tIjp7InVybCI6Imh0dHBzOi8vc2hvcC5leGFtcGxlLyIsInRpdGxlIjoiU2hvcCDigJQgSG9tZSJ9fQ"
+}
