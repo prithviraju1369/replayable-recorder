@@ -1,9 +1,38 @@
 import { xpathLiteral, xpathTag } from './strategies/xpathUtils.js';
 import { queryDeep, isChain } from './shadowQuery.js';
+import { currentPass } from './selectorPass.js';
 
 function isXPath(selector) {
   const s = selector.trim();
   return !isChain(s) && (s.startsWith('/') || s.startsWith('(/') || s.startsWith('./'));
+}
+
+// "A div that holds something reading X" (`//div[.//*[normalize-space(.)='X'] or
+// normalize-space(.)='X']…`, the row a control sits in) makes the browser read the text of
+// everything inside every div of the page: on a large page one such question took 35 ms, and
+// listing a page asks hundreds of them (26 s for a hotel site's home page). The same elements,
+// asked the other way round: everything that reads X, then the divs around it (or itself).
+// Only the question is put differently; the selector that is stored stays as it was written.
+const XPATH_STRING = `(?:'[^']*'|"[^"]*"|concat\\((?:'[^']*'|"[^"]*"|, )*\\))`;
+const HOLDS_TEXT = new RegExp(`^//([A-Za-z][\\w-]*)\\[\\.//\\*\\[normalize-space\\(\\.\\)=(${XPATH_STRING})\\] or normalize-space\\(\\.\\)=\\2\\]`);
+export function sameQuestionCheaper(xpath) {
+  const m = HOLDS_TEXT.exec(xpath);
+  if (!m) return xpath;
+  const rest = xpath.slice(m[0].length);
+  // a further condition on the div itself (`[2]`: the second such div of its parent) counts differently from that side
+  if (rest && !rest.startsWith('/')) return xpath;
+  return `//*[normalize-space(.)=${m[2]}]/ancestor-or-self::${m[1]}${rest}`;
+}
+
+// What an XPath finds in the page. Within one pass over a page (selectorPass.js) the answer
+// to an expression already asked is kept.
+function snapshotOf(xpath) {
+  const pass = currentPass();
+  const known = pass && pass.xpath.get(xpath);
+  if (known) return known;
+  const found = document.evaluate(sameQuestionCheaper(xpath), document, null, XPathResult.ORDERED_NODE_SNAPSHOT_TYPE, null);
+  if (pass) pass.xpath.set(xpath, found);
+  return found;
 }
 
 // Matches are counted the way the replay resolves them: XPath in the light DOM only, CSS
@@ -11,10 +40,7 @@ function isXPath(selector) {
 // unique in the light DOM but has a twin inside a web component is therefore not unique.
 export function countMatches(selector) {
   try {
-    if (isXPath(selector)) {
-      const result = document.evaluate(selector, document, null, XPathResult.ORDERED_NODE_SNAPSHOT_TYPE, null);
-      return result.snapshotLength;
-    }
+    if (isXPath(selector)) return snapshotOf(selector).snapshotLength;
     return queryDeep(selector).length;
   } catch {
     return 0;
@@ -25,7 +51,7 @@ export function countMatches(selector) {
 export function resolvesTo(selector, element) {
   try {
     if (isXPath(selector)) {
-      const r = document.evaluate(selector, document, null, XPathResult.ORDERED_NODE_SNAPSHOT_TYPE, null);
+      const r = snapshotOf(selector);
       return r.snapshotLength === 1 && r.snapshotItem(0) === element;
     }
     const all = queryDeep(selector);

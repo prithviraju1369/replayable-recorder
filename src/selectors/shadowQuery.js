@@ -18,6 +18,8 @@ function parseTextPart(part) {
   try { return JSON.parse(raw); } catch { return raw.replace(/^["']|["']$/g, ''); }
 }
 
+import { currentPass } from './selectorPass.js';
+
 export function normText(el) { return (el?.textContent || '').replace(/\s+/g, ' ').trim(); }
 // The slice of an element's visible text a check stores to confirm on replay that a
 // selector landed on the element that was measured, not a lookalike. Same function on
@@ -31,6 +33,15 @@ export function isInteractive(el) { return INTERACTIVE_TAGS.test(el.tagName) || 
 // Every element under `root` (Document, ShadowRoot or Element), in document order, with
 // each open shadow tree placed right after its host.
 export function allElementsDeep(root) {
+  // Within one pass over a page (selectorPass.js) the list is made once: every CSS question
+  // walks it, and a pass asks thousands. The list is never changed by those who get it.
+  const pass = currentPass();
+  if (!pass) return walkDeep(root);
+  let known = pass.elements.get(root);
+  if (!known) { known = walkDeep(root); pass.elements.set(root, known); }
+  return known;
+}
+function walkDeep(root) {
   const out = [];
   const walk = (node) => {
     for (const el of node.children) {

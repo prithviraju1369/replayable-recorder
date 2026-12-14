@@ -204,3 +204,62 @@ test('buildPositionalFallback: returns null for a CSS-style candidate (positiona
   const span = document.querySelector('span');
   assert.equal(buildPositionalFallback('span', span), null);
 });
+
+// ── the cheaper way of asking "a div that holds something reading X" ──
+import { sameQuestionCheaper, resolvesTo } from './uniquenessResolver.js';
+import { withSelectorPass } from './selectorPass.js';
+
+const found = (xpath) => { const r = document.evaluate(xpath, document, null, XPathResult.ORDERED_NODE_SNAPSHOT_TYPE, null); const out = []; for (let i = 0; i < r.snapshotLength; i++) out.push(r.snapshotItem(i)); return out; };
+
+test('sameQuestionCheaper: finds exactly the same elements, in the same order', () => {
+  setupDOM(`<html><body>
+    <div id="a"><div id="row1"><span>Anna</span><a title="Edit">Edit</a><button>Remove</button></div>
+      <div id="row2"><span>Ben</span><a title="Edit">Edit</a><button>Remove</button></div></div>
+    <div id="self">Anna</div>
+    <section><div id="deep"><p><b>Anna</b></p><div id="inner"><a title="Edit">Edit</a></div></div></section>
+    <div id="quote"><i>it's "so"</i><a title="Edit">Edit</a></div>
+    <nav><div><span>Ben</span><button>Remove</button></div></nav>
+  </body></html>`);
+  const asked = [
+    `//div[.//*[normalize-space(.)='Anna'] or normalize-space(.)='Anna']//a[@title='Edit']`,
+    `//div[.//*[normalize-space(.)='Anna'] or normalize-space(.)='Anna']`,
+    `//div[.//*[normalize-space(.)='Ben'] or normalize-space(.)='Ben']//button`,
+    `//div[.//*[normalize-space(.)='Ben'] or normalize-space(.)='Ben']//button[normalize-space(.)='Remove']`,
+    `//div[.//*[normalize-space(.)='Nobody'] or normalize-space(.)='Nobody']//a`,
+    `//div[.//*[normalize-space(.)=concat('it', "'", 's "so"')] or normalize-space(.)=concat('it', "'", 's "so"')]//a`,
+    `//section[.//*[normalize-space(.)='Anna'] or normalize-space(.)='Anna']//a`,
+  ];
+  for (const xpath of asked) {
+    const cheaper = sameQuestionCheaper(xpath);
+    assert.notEqual(cheaper, xpath, `rewritten: ${xpath}`);
+    assert.deepEqual(found(cheaper).map(e => e.id || e.outerHTML), found(xpath).map(e => e.id || e.outerHTML), xpath);
+  }
+  assert.ok(found(asked[0]).length >= 3);
+});
+
+test('sameQuestionCheaper: leaves everything else as it is', () => {
+  for (const xpath of [
+    `//button[normalize-space(.)='Remove']`,
+    `//nav//div[.//*[normalize-space(.)='Ben'] or normalize-space(.)='Ben']//button`,                 // not at the start: the div must be inside the nav
+    `//div[.//*[normalize-space(.)='Ben'] or normalize-space(.)='Ben'][2]//button`,                  // the second such div of its parent
+    `(//div[.//*[normalize-space(.)='Ben'] or normalize-space(.)='Ben']//button)[1]`,
+    `//div[.//*[normalize-space(.)='Ben'] or normalize-space(.)='Anna']//button`,                    // two different texts
+    `//div[.//span[normalize-space(.)='Ben'] or normalize-space(.)='Ben']//button`,
+  ]) assert.equal(sameQuestionCheaper(xpath), xpath);
+});
+
+test('a pass keeps answers only while it lasts', () => {
+  setupDOM('<html><body><div><span>Anna</span><button>Remove</button></div></body></html>');
+  const xpath = `//div[.//*[normalize-space(.)='Anna'] or normalize-space(.)='Anna']//button`;
+  const button = document.querySelector('button');
+  withSelectorPass(() => {
+    assert.equal(countMatches(xpath), 1); assert.equal(resolvesTo(xpath, button), true);
+    assert.equal(countMatches('button'), 1);
+    document.body.insertAdjacentHTML('beforeend', '<div><span>Anna</span><button>Remove</button></div>');
+    assert.equal(countMatches(xpath), 1, 'the same question in the same pass is not asked again');
+    assert.equal(countMatches('button'), 1);
+  });
+  assert.equal(countMatches(xpath), 2, 'outside a pass the page is always asked');
+  assert.equal(countMatches('button'), 2);
+  assert.equal(resolvesTo(xpath, button), false);
+});
