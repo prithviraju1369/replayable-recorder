@@ -196,8 +196,8 @@ export default function NetworkPanel({ events, steps = {}, acted = false, onClos
       )}
       <div style={listStyle} ref={listRef} onScroll={onListScroll}>
         {grouped.length === 0 && (
-          <div style={{ textAlign: 'center', padding: '40px 24px', fontFamily: fontStack }}>
-            <div aria-hidden="true" style={{ width: '36px', height: '36px', margin: '0 auto 12px', borderRadius: radius.md, background: chrome.raised, border: `1px solid ${chrome.border}`, color: chrome.subtle, display: 'flex', alignItems: 'center', justifyContent: 'center' }}><Icon name="network" size={18} /></div>
+          <div style={{ textAlign: 'left', padding: '12px 14px 14px', fontFamily: fontStack }}>
+            <div aria-hidden="true" style={{ display: 'none', width: '36px', height: '36px', margin: '0 auto 12px', borderRadius: radius.md, background: chrome.raised, border: `1px solid ${chrome.border}`, color: chrome.subtle, display: 'flex', alignItems: 'center', justifyContent: 'center' }}><Icon name="network" size={18} /></div>
             <div style={{ color: chrome.text, fontSize: font.size.md, fontWeight: font.weight.medium, marginBottom: '4px' }}>{matching.length && hiddenCount === matching.length ? (acted ? 'Nothing was sent by this site' : 'Nothing from this site yet') : events.length ? 'Nothing matches' : acted ? 'Nothing was sent' : 'Nothing yet'}</div>
             <div style={{ color: chrome.muted, fontSize: font.size.sm, lineHeight: 1.5 }}>{matching.length && hiddenCount === matching.length ? (acted ? 'This page has sent nothing to its server that the recorder can see. Many simple pages do not. If it does later, it appears here.' : 'This site itself has sent nothing yet. Use the page as usual, for example press Save or Place order.') : events.length ? 'Change the search or the filters to see more.' : acted ? 'This page has sent nothing to its server that the recorder can see. Many simple pages do not. If it does later, it appears here.' : 'Use the page as usual, for example press Save or Place order. What the page sends appears here.'}</div>
           </div>
@@ -818,7 +818,7 @@ const checkboxStyle = { width: '14px', height: '14px', minWidth: 0, margin: 0, p
 
 const panelStyle = {
   ...darkSurface({ r: radius.xl }),
-  position: 'fixed', right: '12px', top: '64px', bottom: '16px', width: '400px',
+  position: 'fixed', right: '12px', top: '56px', maxHeight: 'calc(100vh - 68px)', width: '372px', maxWidth: 'calc(100vw - 24px)',
   display: 'flex', flexDirection: 'column', overflow: 'hidden',
   zIndex: 2147483646,
   pointerEvents: 'auto',

@@ -472,7 +472,7 @@ function saySecretKept(what = 'password') {
   uiState.secretSaid = true;
   keptLog.secretSaid = true;
   persistKept();
-  showInfoToast(`Your ${what} is kept as a secret: it is not shown in the test, and a run types it for you.`, { duration: 9000 });
+  showInfoToast(`Your ${what} is kept secret in the test.`, { duration: 2500 });
 }
 document.addEventListener('input', (e) => {
   try {
@@ -715,7 +715,16 @@ async function copyLastStep() {
   try { text = encodeSteps([last.step], { url: last.step.url || window.location.href, title: last.title || document.title }); }
   catch (err) { showInfoToast(err.message); return; }
   if (!(await writeClipboard(text))) { showInfoToast('The browser did not allow copying here. Copy the step from the extension\'s popup instead.'); return; }
-  showToast(`<div style="color: ${T.neutral[100]}; font-weight: 600;">Copied: ${escapeHtml(saidStep(last.step))}</div><div style="color: ${T.neutral[400]}; margin-top: 2px;">Paste it into any test on the dashboard</div>`, { border: T.brand[500], color: T.neutral[200], duration: 3500 });
+  showToast(`<div>Step copied. Paste it into a test on the dashboard.</div>`, { border: T.brand[500], duration: 2500 });
+}
+
+// An undo is confirmed where the person already looks: the step counter goes down and
+// blinks once (a note in the corner said the same a second time: the owner, 2026-12-15).
+function flashStepCount() {
+  try {
+    const el = document.querySelector('#qa-capture-overlay')?.shadowRoot?.querySelector('[data-testid="step-count"]') || document.querySelector('#qa-capture-overlay [data-testid="step-count"]');
+    el?.animate?.([{ opacity: 0.2 }, { opacity: 1 }], { duration: 500 });
+  } catch { /* no bar */ }
 }
 
 async function undoLastStep() {
@@ -739,7 +748,9 @@ async function undoLastStep() {
   // A remembered value that was taken back is no longer put into what is typed next.
   if (action.actionType === 'remember') { try { forgetRemembered(JSON.parse(action.value || '{}').name); } catch { /* not a spec */ } }
   // Which step went, in the words it had when it was added ("Removed: Check" told nothing).
-  showToast(`<div style="color: ${T.neutral[200]}; font-weight: 600;">↶ Removed: ${escapeHtml(saidStep(action))}</div>`, { border: T.neutral[600], color: T.neutral[200], duration: 3500 });
+  flashStepCount();
+  // Which step went, in one short line (the counter alone did not say which: second look, 2026-12-15).
+  showToast(`<div style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 250px;">Removed: ${escapeHtml(saidStep(action))}</div>`, { border: T.neutral[500], duration: 2000 });
   updateUI();
   forgetCopyable(action.clientId);
   if (SyncService.removeQueued(action.clientId)) return; // never sent
@@ -1326,6 +1337,7 @@ async function finishRecording() {
 // invisible to a later recording through data-qa-extension. It stays until it is closed,
 // the page is left, or a minute has passed.
 let savedBanner = null;
+const SAVED_LASTS_MS = 8000;
 let savedBannerTimer = null;
 function hideSavedBanner() { clearTimeout(savedBannerTimer); savedBanner?.remove(); savedBanner = null; }
 function showSavedBanner({ sessionId = null, title = '', steps = null, added = false, text = null, tone = 'success' } = {}, { keep = false } = {}) {
@@ -1338,9 +1350,9 @@ function showSavedBanner({ sessionId = null, title = '', steps = null, added = f
   Object.assign(bar.style, {
     all: 'initial', position: 'fixed', top: '12px', left: '50%', transform: 'translateX(-50%)', zIndex: '2147483646',
     display: 'flex', alignItems: 'center', gap: '12px', maxWidth: 'min(680px, calc(100vw - 24px))', boxSizing: 'border-box',
-    padding: '10px 10px 10px 14px', borderRadius: '12px', background: T.neutral[900], color: T.neutral[100],
-    border: `1px solid ${tone === 'success' ? T.status.success.solid : T.status.warning.solid}`,
-    boxShadow: `0 12px 32px -8px ${alpha(T.neutral[950], 0.55)}`, font: `400 13px/1.45 ${fontStack}`, pointerEvents: 'auto',
+    padding: '5px 5px 5px 12px', borderRadius: '10px', background: T.neutral[900], color: T.neutral[100],
+    border: `1px solid ${tone === 'success' ? T.neutral[700] : T.status.warning.solid}`,
+    boxShadow: `0 6px 16px -6px ${alpha(T.neutral[950], 0.5)}`, font: `400 13px/1.45 ${fontStack}`, pointerEvents: 'auto',
   });
   const words = document.createElement('div');
   Object.assign(words.style, { display: 'block', minWidth: '0', font: `400 13px/1.45 ${fontStack}`, color: T.neutral[100] });
@@ -1350,13 +1362,14 @@ function showSavedBanner({ sessionId = null, title = '', steps = null, added = f
   head.textContent = text || `✓ ${savedText({ title, steps, added })}`;
   const next = document.createElement('div');
   Object.assign(next.style, { display: 'block', font: `400 12px/1.45 ${fontStack}`, color: T.neutral[300], marginTop: '1px' });
-  next.textContent = sessionId ? SAVED_NEXT : 'The recorder is no longer recording on this page.';
-  words.append(head, next);
+  next.textContent = sessionId ? '' : 'The recorder is no longer recording on this page.';
+  if (sessionId) bar.title = SAVED_NEXT;
+  words.append(head, ...(sessionId ? [] : [next]));
   bar.append(words);
   const button = (label, primary) => {
     const b = document.createElement('button');
     b.type = 'button'; b.textContent = label;
-    Object.assign(b.style, { all: 'initial', cursor: 'pointer', flexShrink: '0', font: `600 12px/1 ${fontStack}`, padding: '8px 12px', borderRadius: '8px', color: primary ? T.neutral[0] : T.neutral[300], background: primary ? T.brand[600] : 'transparent', border: `1px solid ${primary ? T.brand[600] : T.neutral[600]}`, whiteSpace: 'nowrap' });
+    Object.assign(b.style, { all: 'initial', cursor: 'pointer', flexShrink: '0', font: `600 12px/1 ${fontStack}`, padding: '7px 10px', borderRadius: '7px', color: primary ? T.neutral[0] : T.neutral[300], background: primary ? T.brand[600] : 'transparent', border: `1px solid ${primary ? T.brand[600] : T.neutral[600]}`, whiteSpace: 'nowrap' });
     return b;
   };
   if (sessionId) {
@@ -1374,9 +1387,13 @@ function showSavedBanner({ sessionId = null, title = '', steps = null, added = f
   bar.append(close);
   (document.body || document.documentElement).appendChild(bar);
   savedBanner = bar;
-  // A minute on screen, counted only while the person can see the page (after Stop the
+  // A few seconds on screen (it stayed a minute and lay on the page's header: the owner,
+  // 2026-12-15), longer while the pointer is on it, counted only while the person can see the page (after Stop the
   // dashboard opens in another tab: the line waits for them here).
-  const startTimer = () => { clearTimeout(savedBannerTimer); savedBannerTimer = setTimeout(hideSavedBanner, 60000); };
+  // The pointer often rests where Stop was, which is where this line appears: it waits for
+  // the pointer once, not for ever.
+  let waited = 0;
+  const startTimer = () => { clearTimeout(savedBannerTimer); savedBannerTimer = setTimeout(() => { if (savedBanner === bar && bar.matches(':hover') && waited++ < 1) { startTimer(); return; } hideSavedBanner(); }, SAVED_LASTS_MS); };
   if (document.hidden) { const onShow = () => { if (document.hidden) return; document.removeEventListener('visibilitychange', onShow); if (savedBanner === bar) startTimer(); }; document.addEventListener('visibilitychange', onShow); }
   else startTimer();
 }
@@ -1961,26 +1978,29 @@ function escapeHtml(str) {
     .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 }
 
-function showToast(html, { border = T.status.success.solid, bg = T.neutral[900], color = T.status.success.border, duration = 2500 } = {}) {
+function showToast(html, { border = T.status.success.solid, duration = 2500 } = {}) {
   ensureAssertFeedbackStyles();
   const container = ensureToastContainer();
   const toast = document.createElement('div');
+  // One look for every note (there were five: orange blocks, purple and green edges):
+  // dark, a thin neutral edge, and a small dot in the colour of its tone (`border`).
   toast.style.cssText = `
-    background: ${bg};
-    color: ${color};
-    border: 1px solid ${border};
-    border-radius: ${T.radius.lg};
-    padding: 10px 12px;
-    box-shadow: ${T.shadow.overlay};
-    line-height: 1.45;
+    display: flex; align-items: flex-start; gap: 8px;
+    background: ${T.neutral[900]};
+    color: ${T.neutral[100]};
+    border: 1px solid ${T.neutral[700]};
+    border-radius: ${T.radius.md};
+    padding: 8px 10px;
+    box-shadow: 0 6px 16px -6px ${alpha(T.neutral[950], 0.5)};
+    line-height: 1.4;
     font-size: 12px;
-    font-family: ${fontStack}; font-weight: 400; font-style: normal; letter-spacing: normal; text-transform: none; text-align: left;
+    font-family: ${fontStack}; font-weight: 500; font-style: normal; letter-spacing: normal; text-transform: none; text-align: left;
     max-width: 280px; box-sizing: border-box;
     animation: qa-assert-toast-in 180ms ease-out;
     pointer-events: none;
   `;
   toast.setAttribute('data-qa-toast', 'true');
-  toast.innerHTML = html;
+  toast.innerHTML = `<span aria-hidden="true" style="flex: none; width: 6px; height: 6px; margin-top: 5px; border-radius: 50%; background: ${border};"></span><div style="min-width: 0;">${html}</div>`;
   // Placed with the new note in it, so its real size is what must fit.
   container.appendChild(toast);
   placeToasts(container);
@@ -1988,6 +2008,7 @@ function showToast(html, { border = T.status.success.solid, bg = T.neutral[900],
     toast.style.animation = 'qa-assert-toast-out 220ms ease-in forwards';
     setTimeout(() => toast.remove(), 240);
   }, duration);
+  return toast;
 }
 
 // A page of the dashboard, opened from this page. In Chrome it is a new tab, which a person
@@ -2006,7 +2027,7 @@ function openOnDashboard(message, what = 'It') {
 }
 
 function showInfoToast(message, { duration } = {}) {
-  showToast(`<div style="color: ${T.status.warning.border}; font-weight: 600;">${escapeHtml(message)}</div>`, { border: T.status.warning.solid, bg: T.status.warning.fg, color: T.status.warning.border, ...(duration ? { duration } : {}) });
+  showToast(`<div>${escapeHtml(message)}</div>`, { border: T.status.warning.solid, ...(duration ? { duration } : {}) });
 }
 
 // `detail` overrides the element description (used for URL / typed-text assertions).
@@ -2065,11 +2086,21 @@ function showCheckAdded(action, note = '') {
     `, { border: T.status.warning.solid, color: T.neutral[200], duration: 7000 });
     return;
   }
-  showToast(`
-    <div data-testid="check-added" style="color: ${T.status.success.solid}; font-weight: 600; word-break: break-word;">✓ ${escapeHtml(head)}</div>
-    ${note ? `<div style="color: ${T.neutral[400]}; font-size: 11px; margin-top: 2px; word-break: break-word;">${escapeHtml(note)}</div>` : ''}
-  `, { duration: 4000 });
+  // One note at a time: checks added one after the other (the whole-page card adds up to
+  // five, spacing adds pair after pair) count up in the same note instead of piling up
+  // over the corner of the page (review, 2026-12-15).
+  if (uiState.activeCheck && !uiState.cardMode && uiState.activeCheck.kind === 'spacing') return;   // the line under the toolbar counts them, the marks on the page show the distance
+  const before = addedNote && addedNote.el.isConnected ? addedNote : null;
+  if (before) before.el.remove();
+  const count = (before ? before.count : 0) + 1;
+  const el = showToast(count > 1
+    ? `<div data-testid="check-added" style="font-weight: 600;">${count} checks added</div>`
+    : `<div data-testid="check-added" style="font-weight: 600; word-break: break-word; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;">${escapeHtml(head)}</div>
+       ${note ? `<div style="color: ${T.neutral[400]}; font-size: 11px; margin-top: 2px; word-break: break-word;">${escapeHtml(note)}</div>` : ''}`,
+  { duration: 2500 });
+  addedNote = { el, count };
 }
+let addedNote = null;
 
 function setAssertMode(enabled) {
   uiState.isAsserting = !!enabled;
@@ -2120,6 +2151,7 @@ function startCheck(kind) {
   finishCheck({ keepPanels: true });
   pageCardKeep = null;
   if (kind === 'network') { toggleNetworkPanel(true); return; }
+  if (uiState.isNetworkPanelOpen) toggleNetworkPanel(false);   // one thing of the recorder's on the page at a time
   if (kind === 'figma') {
     // No Figma file on this project: said in one line, with where to add it. The panel
     // that used to open had nothing a person could do in it.
@@ -2410,8 +2442,6 @@ function rememberFromCard(said) {
   noteCheckAdded();
   closeElementHas();
   finishCheck();
-  // What it is for: said once it is kept, because nothing on the page shows it.
-  showInfoToast(`Remembered as “${label}”: “${String(valueNow ?? '').slice(0, 30)}”. Go on with the test; when you check this value again later, the card offers to compare it with what it was.`, { duration: 7000 });
 }
 
 // ── "The whole page": what is true of the page, not of one thing on it ──────
@@ -2452,7 +2482,6 @@ function addPageCardChecks({ address = null, says = null, healthy = false, looks
   const actions = made.filter(Boolean);
   if (!actions.length) { showInfoToast('Tick what should be true of the page.'); return; }
   for (const action of actions) recordManualAssertion(action);
-  if (looks) showInfoToast('The first run only keeps a screenshot of the page. Runs after it fail when the page looks different.', { duration: 7000 });
   finishCheck();
 }
 
@@ -2581,7 +2610,9 @@ function elementHasBox(id, color, dashed) {
     document.body.appendChild(box);
   }
   box.style.border = `2px ${dashed ? 'dashed' : 'solid'} ${color}`;
-  box.style.background = dashed ? 'transparent' : alpha(color, 0.08);
+  // Outline only: the tint washed over most of the window when the chosen part was a big
+  // area of the page (review, 2026-12-15).
+  box.style.background = 'transparent';
   return box;
 }
 function placeElementHasBox(box, el) {
@@ -2735,7 +2766,6 @@ function addLooksCheck() {
   showAssertionFeedback(el, action);
   noteCheckAdded();
   closeLooks();
-  showInfoToast('The first run only keeps a screenshot. Runs after it fail when it looks different.', { duration: 7000 });
   if (pageCardKeep) pageCardKeep.added = { ...pageCardKeep.added, looks: true };
   finishCheck();   // back to recording: what the person does next on the page is a step again
 
@@ -3470,8 +3500,19 @@ function trackNetworkRequest(event, config) {
   updateUI();
 }
 
+// Escape closes the panel (it only had its own Close, and stayed through other checks: review, 2026-12-15).
+function onNetworkEscape(e) {
+  if (e.key !== 'Escape' || !uiState.isNetworkPanelOpen) return;
+  const t = e.target;
+  if (t && t.closest && t.closest('input, textarea, select') && t.closest('#qa-capture-overlay')) return;   // Escape in one of its fields is the field's
+  try { recorder?.ownsKey?.took?.(); } catch { /* no recorder */ }
+  e.stopPropagation();
+  toggleNetworkPanel(false);
+}
 function toggleNetworkPanel(open) {
   uiState.isNetworkPanelOpen = !!open;
+  document.removeEventListener('keydown', onNetworkEscape, true);
+  if (open) document.addEventListener('keydown', onNetworkEscape, true);
   if (open) {
     // Refresh from source of truth when opening
     uiState.networkEvents = NetworkCapture.getEvents();
@@ -3653,6 +3694,8 @@ const overlayHandlers = {
   onDismissNotice: () => { uiState.notice = null; updateUI(); },
   // The "+ Add check" menu closed on Escape.
   onOwnEscape: () => { try { recorder?.ownsKey?.took?.(); } catch { /* no recorder */ } },
+  // "+ Add check" pressed while a card is open: that check ends first, so the menu never lies on a card.
+  onCancelCheck: () => { if (uiState.activeCheck) finishCheck(); },
   onToggleVisualTesting: (enabled) => {
     enabled ? activateVisualTesting() : deactivateVisualTesting();
   },

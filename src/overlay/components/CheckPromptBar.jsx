@@ -8,7 +8,7 @@ import Icon from './Icons.jsx';
 // Replaces the old mode-switch bar: the user chose what to check from the menu,
 // so the bar only has to say what to do next.
 const PROMPTS = {
-  'thing': { text: 'Click what you want to check. For several values together (prices, a total and its lines), click each of them.', done: 'Cancel' },
+  'thing': { text: 'Click what to check. Click more values to check them together.', done: 'Cancel' },
   'element-visible': { text: 'Click what should be visible on the page.', done: 'Done' },
   'element-not-visible': { text: 'Click what should be hidden.', done: 'Done' },
   'element-has': { text: 'Click what you want to check. Next, choose which part and what should be true about it.', done: 'Done' },
@@ -19,7 +19,7 @@ const PROMPTS = {
   'looks-same': { text: 'Keep a screenshot of the whole page, or click the part of it that should keep its look.', action: 'The whole page', done: 'Cancel' },
   'list': { text: 'Click a value: one item of a list, one cell of a column, or any value on the page. Then click more to add them.', done: 'Done' },
   'remember': { text: 'Click the value to remember (an order number, a total, what a field holds). Next, name it.', done: 'Done' },
-  'spacing': { text: 'Click the first part, then the second: the space between them is saved as a check. For the space inside a box, click something and then the box it sits in.', done: 'Done' },
+  'spacing': { text: 'Click two things: the space between them is checked. For the space inside a box, click something, then its box.', done: 'Done' },
   'figma-pick': { text: 'Click the part of the page that this Figma design shows.', done: 'Cancel' },
 };
 
@@ -87,21 +87,19 @@ export default function CheckPromptBar({ activeCheck, addedCount, onDone, onSubm
   return (
     <div data-qa-extension="true" role="status" style={{
       ...darkSurface({ r: radius.lg }),
-      marginTop: '8px', width: 'max-content', maxWidth: prompt.input === 'page' ? '560px' : '460px', minWidth: prompt.input === 'page' ? '480px' : '300px',
-      padding: '10px', display: 'flex', flexDirection: 'column', gap: '8px', userSelect: 'none',
+      marginTop: '6px', width: 'max-content', maxWidth: prompt.input === 'page' ? '560px' : '440px', minWidth: prompt.input === 'page' ? '480px' : '0',
+      padding: '6px 6px 6px 10px', display: 'flex', flexDirection: 'column', gap: '6px', userSelect: 'none',
       animation: 'qa-pop-in 160ms cubic-bezier(0.2, 0, 0, 1)',
     }}>
-      <div style={{ display: 'flex', alignItems: 'flex-start', gap: '10px' }}>
-        <span aria-hidden="true" style={{ width: '20px', height: '20px', borderRadius: radius.sm, background: chrome.accentSoft, color: chrome.accentText, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0, marginTop: '1px' }}>
-          <Icon name="target" size={12} />
-        </span>
-        <span style={{ color: chrome.text, fontSize: font.size.md, fontWeight: font.weight.medium, lineHeight: 1.45, flex: 1, paddingTop: '2px' }}>{prompt.text}</span>
-        {addedCount > 0 && <span style={{ ...darkBadge('success'), marginTop: '3px' }}><Icon name="check" size={10} /> {addedCount} added</span>}
+      <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+        <span aria-hidden="true" style={{ color: chrome.accentText, display: 'flex', flexShrink: 0 }}><Icon name="target" size={12} /></span>
+        <span style={{ color: chrome.text, fontSize: font.size.sm, fontWeight: font.weight.medium, lineHeight: 1.4, flex: 1 }}>{prompt.text}</span>
+        {addedCount > 0 && <span style={{ ...darkBadge('success') }}><Icon name="check" size={10} /> {addedCount} added</span>}
         {prompt.action && onAction && <button onClick={() => onAction(activeCheck.kind)} style={{ ...chromeBtn({ solid: true }), height: '26px', padding: '0 10px', whiteSpace: 'nowrap' }}>{prompt.action}</button>}
-        <button onClick={onDone} style={{ ...chromeBtn(), height: '26px', border: `1px solid ${chrome.borderStrong}`, color: chrome.text, background: chrome.raised }}>{prompt.done}</button>
+        <button onClick={onDone} style={{ ...chromeBtn(), height: '24px', border: `1px solid ${chrome.borderStrong}`, color: chrome.text, background: chrome.raised }}>{prompt.done}</button>
       </div>
       {prompt.input && (
-        <div style={{ display: 'flex', gap: '6px', alignItems: 'center', paddingLeft: '30px' }}>
+        <div style={{ display: 'flex', gap: '6px', alignItems: 'center', paddingLeft: '20px' }}>
           {prompt.input === 'page' && (
             <>
               <select value={what} onChange={e => choose(e.target.value, op)} aria-label="The address or the title of the page" style={selectStyle}>
@@ -138,7 +136,7 @@ export default function CheckPromptBar({ activeCheck, addedCount, onDone, onSubm
         </div>
       )}
       {canBePattern && changing && value.trim() && (
-        <div style={{ display: 'flex', gap: '6px', alignItems: 'center', paddingLeft: '30px', flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', gap: '6px', alignItems: 'center', paddingLeft: '20px', flexWrap: 'wrap' }}>
           <span style={{ color: chrome.muted, fontSize: font.size.sm }}>The selected part is</span>
           {[['number', 'a number'], ['letters', 'letters'], ['any', 'anything']].map(([kind, words]) => (
             <button key={kind} type="button" onMouseDown={e => e.preventDefault()} onClick={() => mark(kind)} style={{ ...chromeBtn(), height: '26px', border: `1px solid ${chrome.borderStrong}`, color: chrome.text, background: chrome.raised }}>{words}</button>
@@ -147,7 +145,7 @@ export default function CheckPromptBar({ activeCheck, addedCount, onDone, onSubm
         </div>
       )}
       {patternNow && (
-        <div style={{ paddingLeft: '30px', fontSize: font.size.sm, color: patternNow.ok ? T.status.success.dark.fg : T.status.danger.dark.fg }}>{patternNow.ok ? '✓ ' : '✗ '}{patternNow.words}</div>
+        <div style={{ paddingLeft: '20px', fontSize: font.size.sm, color: patternNow.ok ? T.status.success.dark.fg : T.status.danger.dark.fg }}>{patternNow.ok ? '✓ ' : '✗ '}{patternNow.words}</div>
       )}
     </div>
   );

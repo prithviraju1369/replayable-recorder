@@ -95,6 +95,7 @@ export function renderOverlay(handlers, state) {
           stepCount={s.stepCount}
           stepTip={s.stepTip}
           onOwnEscape={handlers.onOwnEscape}
+          onCancelCheck={handlers.onCancelCheck}
           activeCheckKind={s.activeCheck?.kind || null}
           isInspecting={s.isInspecting}
           isNetworkPanelOpen={s.isNetworkPanelOpen}

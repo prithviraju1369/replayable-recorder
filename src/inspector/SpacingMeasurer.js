@@ -66,15 +66,8 @@ class SpacingMeasurer {
   // measured elements are the only things that get colour, so the page stays readable.
   _showModeIndicator() {
     this._hideModeIndicator();
-    const frame = document.createElement('div');
-    frame.id = MODE_FRAME_ID;
-    frame.setAttribute('data-qa-extension', 'true');
-    Object.assign(frame.style, {
-      position: 'fixed', inset: '0', pointerEvents: 'none',
-      boxShadow: `inset 0 0 0 2px ${T.brand[500]}`,
-      zIndex: String(T.zIndex.highlight),
-    });
-    document.body.appendChild(frame);
+    // (No frame round the window any more: the crosshair and the line under the toolbar say
+    // the mode, and the frame was one more layer on the page: the owner, 2026-12-15.)
     const style = document.createElement('style');
     style.id = MODE_STYLE_ID;
     style.textContent = `
@@ -97,6 +90,9 @@ class SpacingMeasurer {
     e.stopPropagation();
 
     if (!this.firstElement) {
+      // The marks of the pair before go when the next one starts: they piled up on the
+      // page until Done (review, 2026-12-15).
+      this._clearVisuals();
       this.firstElement = e.target;
       this._highlightElement(e.target, T.brand[500]);
     } else if (e.target === this.firstElement) {

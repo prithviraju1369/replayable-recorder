@@ -4,7 +4,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { T, alpha, chrome, fontStack, radius, font, darkSurface, chromeBtn } from '../../design/ui.js';
 
-export const CARD_WIDTH = 328;
+export const CARD_WIDTH = 300;
 
 // Where the card sits: beside what was clicked, and never on a value the person is likely
 // to click next (`avoid`: the other values like it, a list's other items). The first of
@@ -235,10 +235,10 @@ export const cardStyle = {
   zIndex: 2147483646, pointerEvents: 'auto',
 };
 // The bar a card is moved by: a grip and the word, across the top of the card.
-export const cardMoveBar = { display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '5px', height: '22px', flexShrink: 0, borderBottom: `1px solid ${chrome.border}`, background: chrome.raised, color: chrome.muted, fontSize: '11px', fontWeight: font.weight.semibold, letterSpacing: '0.02em', userSelect: 'none' };
-export const cardHead = { padding: '8px 8px 8px 14px', display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: '8px', flexShrink: 0 };
-export const cardBody = { flex: 1, minHeight: 0, overflowY: 'auto', padding: '0 14px 10px', fontSize: font.size.sm };
-export const cardFoot = { padding: '9px 12px', borderTop: `1px solid ${chrome.border}`, background: chrome.raised, display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: '8px', flexShrink: 0 };
+export const cardMoveBar = { display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '5px', height: '11px', flexShrink: 0, background: 'transparent', cursor: 'grab', color: chrome.muted, fontSize: '11px', fontWeight: font.weight.semibold, letterSpacing: '0.02em', userSelect: 'none' };
+export const cardHead = { padding: '2px 8px 6px 12px', display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: '8px', flexShrink: 0 };
+export const cardBody = { flex: 1, minHeight: 0, overflowY: 'auto', padding: '0 12px 8px', fontSize: font.size.sm };
+export const cardFoot = { padding: '7px 10px', borderTop: `1px solid ${chrome.border}`, background: chrome.raised, display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: '8px', flexShrink: 0 };
 export const cardWarn = { padding: '7px 14px', borderTop: `1px solid ${chrome.border}`, color: T.status.warning.dark.fg, fontSize: font.size.xs, lineHeight: 1.4, flexShrink: 0 };
 export const subjectStyle = { fontSize: font.size.base, fontWeight: font.weight.semibold, color: chrome.text, wordBreak: 'break-word', lineHeight: 1.35 };
 // A row is often a <label>: what a page's styles give every label (bold, a margin, its own width) is taken back.
@@ -250,6 +250,6 @@ export const noteStyle = { ...ownText, padding: '6px 8px', margin: '0 0 6px', bo
 export const checkboxStyle = { width: '14px', height: '14px', minWidth: 0, margin: '2px 0 0', padding: 0, flex: '0 0 auto', accentColor: T.brand[500], appearance: 'auto', WebkitAppearance: 'checkbox', cursor: 'pointer' };
 export const inputStyle = { ...ownText, margin: 0, height: '26px', boxSizing: 'border-box', background: chrome.deep, border: `1px solid ${chrome.borderStrong}`, color: T.neutral[200], padding: '0 7px', borderRadius: radius.sm, fontSize: '12px', outline: 'none', fontFamily: fontStack, minWidth: 0 };
 export const selectStyle = { ...ownText, margin: 0, width: 'auto', height: '26px', background: chrome.deep, color: T.neutral[200], border: `1px solid ${chrome.borderStrong}`, borderRadius: radius.sm, fontSize: '12px', padding: '0 4px' };
-export const primaryButton = { ...chromeBtn({ solid: true }), height: '30px', padding: '0 14px', fontWeight: font.weight.semibold, boxShadow: `inset 0 1px 0 ${alpha(T.neutral[0], 0.16)}` };
-export const secondaryButton = { ...chromeBtn(), height: '30px', padding: '0 12px', color: chrome.text, border: `1px solid ${chrome.borderStrong}`, background: alpha(T.neutral[0], 0.03) };
-export const nowStyle = (ok, strong) => ({ fontSize: '10.5px', flexShrink: 0, marginTop: '2px', color: strong ? (ok ? T.status.success.dark.fg : T.status.danger.dark.fg) : chrome.subtle, whiteSpace: 'nowrap' });
+export const primaryButton = { ...chromeBtn({ solid: true }), height: '28px', padding: '0 14px', fontWeight: font.weight.semibold, boxShadow: `inset 0 1px 0 ${alpha(T.neutral[0], 0.16)}` };
+export const secondaryButton = { ...chromeBtn(), height: '28px', padding: '0 12px', color: chrome.text, border: `1px solid ${chrome.borderStrong}`, background: alpha(T.neutral[0], 0.03) };
+export const nowStyle = (ok, strong) => ({ fontSize: '11px', flexShrink: 0, marginTop: '2px', color: strong ? (ok ? T.status.success.dark.fg : T.status.danger.dark.fg) : ok ? chrome.muted : T.status.warning.dark.fg, whiteSpace: 'nowrap' });

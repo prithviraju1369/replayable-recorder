@@ -149,9 +149,9 @@ export default function ValuesCard({ anchor, avoid = [], item = null, controls =
       </div>
       <div style={cardBody}>
         {/* One note, never two that end with the same sentence (usability review, 2026-12-06). */}
-        {((joined && !fromRow) || said.mixed) && (
+        {/* Only when the values are of different kinds: "you clicked a second value" repeated the card's own title. */}
+        {said.mixed && (
           <div data-testid={said.mixed ? 'values-mixed' : 'values-joined'} role="status" style={noteStyle}>
-            {joined && !fromRow ? `You clicked a second value: now checking ${pickedCount} values together. ` : ''}
             {said.mixed ? `These are different kinds of things (${said.mixed}), so few rules fit all of them. ` : ''}
             {said.mixed && said.odd ? `Click the ${said.odd} again to take it out.` : 'Click one again to take it out.'}
           </div>
@@ -186,7 +186,6 @@ export default function ValuesCard({ anchor, avoid = [], item = null, controls =
           </div>
         )}
         <div style={{ marginTop: '8px' }}>
-          {offered.length > 0 && <div data-testid="card-how" style={{ ...hintStyle, color: chrome.muted, marginBottom: '2px' }}>Tick what must be true of these values every time this test runs. Then press “Add check”.</div>}
           {offered.map(id => {
             const on = !!ticked[id];
             const live = id === 'contains' && !contains ? null : liveOf(rulesBy[id].rule);
@@ -211,15 +210,14 @@ export default function ValuesCard({ anchor, avoid = [], item = null, controls =
             <button type="button" onClick={onPickOther} style={{ ...linkStyle, color: pickingOther ? T.status.warning.dark.fg : chrome.accentText }}>{pickingOther ? 'Now click the other value on the page…' : 'Compare with another value on the page'}</button>
           </div>
         )}
-        <div style={{ ...hintStyle, marginTop: '9px' }}>Click another value to add it, or one of them again to take it out. More rules can be added later on the test’s page.</div>
+        <div style={{ ...hintStyle, marginTop: '7px' }}>Click a value on the page to add it or take it out.</div>
       </div>
       {notNow > 0 && <div role="alert" style={cardWarn}>Not true on the page now. A run would fail here unless the page changes first.</div>}
       {ticked.contains && offered.includes('contains') && !contains && <div role="alert" style={cardWarn}>Type the word each one must contain.</div>}
-      {toCheck === 0 && <div style={{ ...cardWarn, color: chrome.muted }}>Nothing is ticked. The test will keep these values and check nothing about them until you add a rule on the test’s page.</div>}
       {line.doubt && !each && <div role="alert" style={cardWarn}>This takes in values that are not like the ones you clicked. Look at the outlines on the page.</div>}
       <div style={cardFoot}>
         <button type="button" onClick={onClose} style={secondaryButton}>Cancel</button>
-        <button type="button" onClick={() => onAdd({ rules, pages: null, compare, notNow: notNow > 0 })} style={toCheck === 0 ? secondaryButton : primaryButton}>{toCheck === 0 ? 'Keep values without a check' : notNow > 0 ? 'Add anyway' : 'Add check'}</button>
+        <button type="button" title={toCheck === 0 ? 'Nothing is ticked: the test keeps these values and checks nothing about them until a rule is added on the test’s page' : undefined} onClick={() => onAdd({ rules, pages: null, compare, notNow: notNow > 0 })} style={toCheck === 0 ? secondaryButton : primaryButton}>{toCheck === 0 ? 'Keep values without a check' : notNow > 0 ? 'Add anyway' : 'Add check'}</button>
       </div>
     </div>
   );

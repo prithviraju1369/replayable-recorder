@@ -41,7 +41,6 @@ export default function ThingCard({ anchor, avoid = [], item = null, controls = 
         <button type="button" onClick={onClose} title="Close without adding" aria-label="Close" style={chromeIconBtn()}><Icon name="close" /></button>
       </div>
       <div style={cardBody}>
-        {rows.length > 0 && <div data-testid="card-how" style={{ ...hintStyle, color: chrome.muted, marginBottom: '4px' }}>Tick what must be true every time this test runs. Then press “Add check”.</div>}
         {rows.length === 0 && <div style={hintStyle}>Nothing to check on this part. Click the words or the button you mean.</div>}
         {cannot && <div data-testid="card-cannot" style={noteStyle}>{cannot}</div>}
         {rows.map(o => {
@@ -75,14 +74,12 @@ export default function ThingCard({ anchor, avoid = [], item = null, controls = 
             <PartList levels={levels} shown={shown} selected={selected} onSelect={onSelect} onHover={onHover} onShowAll={onShowAll} />
           </div>
         )}
-        <div style={{ ...hintStyle, marginTop: '9px' }}>To check several values together (prices, a total and its lines), click another one on the page.</div>
       </div>
       {notNow > 0 && <div role="alert" style={cardWarn}>Not true on the page now. A run would fail here unless the page changes first.</div>}
       <div style={cardFoot}>
-        {/* Why "Add check" is grey: said beside it. */}
-        {rows.length > 0 && !rules.length && <span data-testid="card-why-grey" style={{ ...hintStyle, marginRight: 'auto' }}>Tick at least one line</span>}
+        {/* Why "Add check" is grey: its tooltip says it (a line beside it repeated the button). */}
         <button type="button" onClick={onClose} style={secondaryButton}>Cancel</button>
-        <button type="button" disabled={!rules.length} onClick={() => onAdd(rules, { notNow: notNow > 0 })} style={{ ...primaryButton, opacity: rules.length ? 1 : 0.5 }}>{notNow > 0 ? 'Add anyway' : 'Add check'}</button>
+        <button type="button" disabled={!rules.length} title={rules.length ? undefined : 'Tick at least one line first'} onClick={() => onAdd(rules, { notNow: notNow > 0 })} style={{ ...primaryButton, opacity: rules.length ? 1 : 0.5 }}>{notNow > 0 ? 'Add anyway' : 'Add check'}</button>
       </div>
     </div>
   );

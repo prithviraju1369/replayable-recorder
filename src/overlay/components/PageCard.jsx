@@ -83,7 +83,6 @@ export default function PageCard({ page, controls = [], onAdd, onOptions = () =>
         <button type="button" onClick={onClose} title="Close without adding" aria-label="Close" style={chromeIconBtn()}><Icon name="close" /></button>
       </div>
       <div style={cardBody}>
-        <div data-testid="card-how" style={{ ...hintStyle, color: chrome.muted, marginBottom: '4px' }}>Tick what must be true of this page every time this test runs. Then press “Add check”.</div>
         {line(addressOn, setAddressOn, <>
           <span>Its</span>
           <select value={what} onChange={e => { setWhat(e.target.value); setAddressOn(true); }} aria-label="The address or the title of the page" style={selectStyle}><option value="address">address contains</option><option value="title">title is</option></select>
@@ -96,13 +95,12 @@ export default function PageCard({ page, controls = [], onAdd, onOptions = () =>
         </>, <span data-testid="now-says">{text.trim() ? now(saysNow, saysOn, negate ? 'The page says this now' : 'The page does not say this now') : null}</span>)}
         {line(healthy, setHealthy, <span>It has no errors and no broken images</span>, <>{added.healthy ? done : h.ready ? <span style={nowStyle(wrong === 0, healthy)} title={h.late ? 'Errors logged before the recording started were not heard' : ''}>{wrong === 0 ? (healthy ? '✓ true now' : 'true now') : (healthy ? `✗ ${wrong} now` : `${wrong} now`)}</span> : null}{options('page-health')}</>)}
         {line(looks, setLooks, <span>It looks the same as last time</span>, <>{added.looks ? done : null}{options('looks-same')}</>,
-          <span data-testid="looks-first" style={{ ...hintStyle, flex: '1 0 100%', paddingLeft: '22px' }}>The first run only keeps a screenshot. Runs after it compare with that one.</span>)}
+          looks ? <span data-testid="looks-first" style={{ ...hintStyle, color: chrome.muted, flex: '1 0 100%', paddingLeft: '22px' }}>The first run only keeps a screenshot. Runs after it compare with that one.</span> : null)}
         {line(accessible, setAccessible, <span>It has no serious accessibility problems</span>, <>{added.accessible ? done : null}{options('accessible')}</>)}
-        <div style={{ ...hintStyle, marginTop: '9px' }}>Each line you tick becomes one step. “options” opens more for that line (a known error, a part left out of the screenshot, one part of the page only) and comes back here.</div>
       </div>
       {notNow > 0 && <div role="alert" style={cardWarn}>Not true on the page now. A run would fail here unless the page changes first.</div>}
       <div style={cardFoot}>
-        <span style={{ ...hintStyle, marginRight: 'auto' }}>{waiting ? 'Type the words first' : count ? `${count} to check` : 'Tick at least one line'}</span>
+        <span style={{ ...hintStyle, marginRight: 'auto' }}>{waiting ? 'Type the words first' : count ? `${count} to check` : ''}</span>
         <button type="button" onClick={onClose} style={secondaryButton}>Cancel</button>
         <button type="button" disabled={!count || waiting} onClick={add} style={{ ...primaryButton, opacity: count && !waiting ? 1 : 0.5 }}>{notNow > 0 ? 'Add anyway' : 'Add check'}</button>
       </div>
