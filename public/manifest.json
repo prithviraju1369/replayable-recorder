@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Replayable Recorder",
-  "version": "1.0.33",
+  "version": "1.0.38",
   "description": "Record a flow in your browser, add checks, and replay it as a test on Replayable.",
   "permissions": [
     "activeTab",
@@ -31,6 +31,12 @@
       "match_about_blank": true
     }
   ],
+  "commands": {
+    "copy-element": {
+      "suggested_key": { "default": "Alt+Shift+C" },
+      "description": "Copy an element of the page"
+    }
+  },
   "action": {
     "default_popup": "popup.html",
     "default_icon": {

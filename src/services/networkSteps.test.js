@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { triggerStepFor, groupByStep, groupTitle, sharedTrigger, repeatOf, requestCount } from './networkSteps.js';
+import { triggerStepFor, groupByStep, groupTitle, sharedTrigger, repeatOf, requestCount, resumeCount } from './networkSteps.js';
 
 const LOG = {
   1: { label: 'Go to shop.test/login', actionType: 'navigate' },
@@ -71,4 +71,17 @@ test('request counts say what they count', () => {
   assert.equal(requestCount(1), '1 message');
   assert.equal(requestCount(0), '0 messages');
   assert.equal(requestCount(12), '12 messages');
+});
+
+test('a new page goes on from the last step recorded, not from the last step the server has', () => {
+  // Five steps recorded, three sent before the page went away.
+  const log = { 1: { label: 'Click “Username”' }, 2: { label: 'Type' }, 3: { label: 'Click “Password”' }, 4: { label: 'Type' }, 5: { label: 'Click “Sign in”' } };
+  assert.equal(resumeCount({ storedCount: 3, workerCount: 5, stepLog: log }), 5);
+  assert.equal(resumeCount({ storedCount: 3, workerCount: 0, stepLog: log }), 5);   // a worker that just woke
+  assert.equal(resumeCount({ storedCount: 3, workerCount: 5, stepLog: {} }), 5);    // a log that was not written
+  assert.equal(resumeCount({ storedCount: 5, workerCount: 5, stepLog: log }), 5);
+  assert.equal(resumeCount({ storedCount: 0, workerCount: 0, stepLog: {} }), 0);
+  assert.equal(resumeCount({ storedCount: undefined, workerCount: 'x', stepLog: null }), 0);
+  // The request of the new page is then listed under the step that made the page load.
+  assert.equal(triggerStepFor(resumeCount({ storedCount: 3, workerCount: 5, stepLog: log }), log).label, 'Click “Sign in”');
 });

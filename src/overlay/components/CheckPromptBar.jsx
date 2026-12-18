@@ -19,7 +19,7 @@ const PROMPTS = {
   'looks-same': { text: 'Keep a screenshot of the whole page, or click the part of it that should keep its look.', action: 'The whole page', done: 'Cancel' },
   'list': { text: 'Click a value: one item of a list, one cell of a column, or any value on the page. Then click more to add them.', done: 'Done' },
   'remember': { text: 'Click the value to remember (an order number, a total, what a field holds). Next, name it.', done: 'Done' },
-  'spacing': { text: 'Click two things: the space between them is checked. For the space inside a box, click something, then its box.', done: 'Done' },
+  'spacing': { text: 'Click two things: the space between them is checked. For the space inside a box, click something, then its box.', done: 'Cancel' },
   'figma-pick': { text: 'Click the part of the page that this Figma design shows.', done: 'Cancel' },
 };
 

@@ -27,11 +27,13 @@ import { IS_DEV_BUILD } from '../config.js';
 import { isInLayer } from '../recorder/layerDetect.js';
 import { clipboardStep, encodeSteps, stepLabel } from '../services/stepClipboard.js';
 import { noteOf, shownCount, countTip, keptCount, keptNotes, KEPT_LOG_DEPTH } from '../services/keptSteps.js';
-import { checkSaid, plainStepWords, savedValueWords } from '../services/stepWords.js';
+import { checkSaid, plainStepWords } from '../services/stepWords.js';
 import { notSavingText, endedText, savedText, SAVED_NEXT } from '../services/saveMessages.js';
-import { STEP_LOG_DEPTH } from '../services/networkSteps.js';
+import { STEP_LOG_DEPTH, resumeCount } from '../services/networkSteps.js';
 import { elementLevels, shownLevels, factOptions, pageDateOrder, plainTitle, valueKindOf, starRating, itemAround, contextName, boxAround } from '../recorder/elementTree.js';
-import { generateSelectors } from '../selectors/SelectorGenerator.js';
+import { generateSelectors, detectLocatorType } from '../selectors/SelectorGenerator.js';
+import { actedName } from '../recorder/elementTree.js';
+import { startElementPicker } from '../recorder/elementPicker.js';
 import { readElementFacts, factOptionsOf } from '../replay/elementFacts.js';
 import { suggestName, uniqueName, partChoices, withRemembered, nameProblem, normalizeName, suggestLabel, labelProblem } from '../recorder/remember.js';
 import { listCandidates, listFacts, keyColumn, rowKeyText, listFromExamples, eachCandidate, withoutItem, valueLabel, valueText, valueFrom } from '../recorder/listTree.js';
@@ -39,7 +41,6 @@ import { detectCompareKind } from '../replay/compareCheck.js';
 import { readListItems } from '../replay/listCheck.js';
 import { parseNumber } from '../replay/valueCompare.js';
 import { backgroundOf } from '../services/networkBackground.js';
-import { secretFieldName } from '../recorder/ValueExtractor.js';
 import { readPageHealth } from '../replay/pageHealth.js';
 import { mergeDownloads, defaultDownloadRules, DOWNLOAD_MERGE_MS } from '../services/downloadDetect.js';
 import { axeOptions, summarizeAxe, DEFAULT_STANDARD, DEFAULT_FAIL_ON } from '../replay/a11yCheck.js';
@@ -76,7 +77,7 @@ let uiState = {
   isAsserting: false,
   assertKind: DEFAULT_ASSERT_KIND, // what a click records in assert mode — see ASSERT_KINDS in EventRecorder
   activeCheck: null,               // { kind, added } while the user adds a check from the toolbar menu
-  toolbarPosition: null,           // { x, y } after the user drags the toolbar; null = docked top-right
+  toolbarPosition: null,           // { x, y } after the user drags the toolbar; null = docked (bottom middle)
   isNetworkPanelOpen: false,
   networkEvents: [],
   networkSteps: {},   // { [stepNumber]: { label, actionType } }: the panel groups requests by step
@@ -162,7 +163,65 @@ function handleFrameQuery(message, sendResponse) {
   return false;
 }
 
+// ── "Copy an element" (recorder/elementPicker.js), in every document of the page ──
+let elementPick = null;       // { stop }
+let elementPickHint = null;   // the line at the top of the page
+function endElementPick() { elementPick?.stop(); elementPick = null; elementPickHint?.remove(); elementPickHint = null; }
+function handleCopyElement(message, sendResponse) {
+  if (message.type === 'COPY_ELEMENT_PICK') {
+    endElementPick();
+    elementPick = startElementPicker({
+      colour: T.brand[500],
+      onPick: (el) => { copyPickedElement(el).catch(() => tellElementCopied({ ok: false })); },
+      onCancel: () => tellElementCopied({ cancelled: true }),
+    });
+    if (IS_TOP_FRAME) elementPickHint = showElementPickHint();
+  } else {
+    endElementPick();
+    if (IS_TOP_FRAME && message.said) showToast(`<div>${escapeHtml(message.said)}</div>`, { border: message.ok ? T.brand[500] : T.neutral[500], duration: message.ok ? 5000 : 7000 });
+  }
+  sendResponse({ ok: true });
+  return false;
+}
+// The worker ends the pick in every frame and has the page say how it went.
+function tellElementCopied(result) { endElementPick(); chrome.runtime.sendMessage({ type: 'COPY_ELEMENT_DONE', ...result }).catch(() => {}); }
+async function copyPickedElement(el) {
+  const locatorValues = generateSelectors(el);
+  if (!locatorValues.length) { tellElementCopied({ ok: false, why: 'nothing' }); return; }
+  let place = { url: window.location.href, frameChain: null };
+  if (!IS_TOP_FRAME) {
+    place = await chrome.runtime.sendMessage({ type: 'COPY_ELEMENT_PLACE' });
+    if (!place || place.error || !place.frameChain) { tellElementCopied({ ok: false, why: 'frame' }); return; }
+  }
+  // What is after ? and # of an address can be private (a session, a name), and so can a page's title: the
+  // person cannot see what is in the copied text, so neither is put there.
+  const bare = (u) => { try { const x = new URL(u); return /^https?:$/.test(x.protocol) ? `${x.origin}${x.pathname}` : null; } catch { return null; } };
+  place = { url: bare(place.url) || '', frameChain: place.frameChain && place.frameChain.map(h => ({ ...h, url: bare(h.url) })) };
+  const text = encodeSteps([{ actionType: 'click', url: place.url, locatorType: detectLocatorType(locatorValues[0]), locatorValues, ...(place.frameChain ? { frameChain: place.frameChain } : {}) }], { url: place.url });
+  let name = '';
+  try { name = actedName(el)?.label || el.getAttribute('aria-label') || el.getAttribute('placeholder') || ''; } catch { name = ''; }
+  const ok = await writeClipboard(text);
+  tellElementCopied({ ok, name: String(name).slice(0, 60), ...(ok ? {} : { why: 'clipboard' }) });
+}
+function showElementPickHint() {
+  const el = document.createElement('div');
+  el.setAttribute('data-qa-extension', 'true');
+  el.setAttribute('role', 'status');
+  el.style.cssText = `all: initial; position: fixed; top: 12px; left: 50%; transform: translateX(-50%); z-index: 2147483646; pointer-events: none; box-sizing: border-box; max-width: calc(100vw - 24px); padding: 8px 12px; border-radius: ${T.radius.md}; background: ${T.neutral[900]}; color: ${T.neutral[100]}; border: 1px solid ${T.neutral[700]}; font: 500 13px/1.4 ${fontStack}; box-shadow: 0 6px 16px -6px ${alpha(T.neutral[950], 0.5)};`;
+  el.textContent = 'Click the element to copy. It will not be pressed. Esc to stop.';
+  document.documentElement.appendChild(el);
+  // What is at the top of the page must be reachable too: the line goes to the other end.
+  const away = (e) => {
+    if (!el.isConnected) { window.removeEventListener('pointermove', away, true); return; }
+    const low = e.clientY < 90, high = e.clientY > window.innerHeight - 90;
+    if (low) { el.style.top = 'auto'; el.style.bottom = '12px'; } else if (high) { el.style.bottom = 'auto'; el.style.top = '12px'; }
+  };
+  window.addEventListener('pointermove', away, true);
+  return el;
+}
+
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  if (message.type === 'COPY_ELEMENT_PICK' || message.type === 'COPY_ELEMENT_END') return handleCopyElement(message, sendResponse);
   if (message.type === 'FRAME_ANNOUNCE' || message.type === 'FRAME_LOCATE' || message.type === 'FRAME_RESOLVE') return handleFrameQuery(message, sendResponse);
   if (!IS_TOP_FRAME) return handleFrameMessage(message, sendResponse);
   switch (message.type) {
@@ -222,6 +281,18 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         .then((result) => sendResponse({ ok: true, ...(result || { notRecording: true }) }))
         .catch(() => sendResponse({ ok: true, notRecording: true }));
       return true; // async
+    case 'RECORDER_SAVED':
+      // The person pressed Stop and is still on their site (since 1.0.37 the saved test
+      // opens in a tab NEXT to it, not in front): the press is answered here, for a
+      // moment, and the line says where the test is. Never in a tab that is not looked
+      // at: before 1.0.36 the line waited there and met the person when they came back,
+      // often to record the next test.
+      if (!recorder && !document.hidden) {
+        const where = message.where === 'beside' ? ' It is open in the next tab.' : message.where === 'desktop' ? ' It is open in the Replayable app.' : '';
+        showSavedBanner({ sessionId: message.sessionId || null, text: `✓ ${savedText({ title: message.title || '' })}${where}` }, { lasts: SAVED_SHORT_MS, open: !where });
+      }
+      sendResponse({ ok: true });
+      return false;
     case 'RECORDER_ENDED':
       // The recording was ended somewhere else (see the service worker's tellEnded): the
       // toolbar goes, and the page says what happened instead of it just being gone.
@@ -308,7 +379,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       sendResponse({ ok: true });
       break;
     case 'REPLAY_DONE':
-      showReplayBanner(replayDoneText(message), { done: true, failed: !!message.failed });
+      showReplayBanner(replayDoneText(message), { done: true, failed: !!message.failed, stopped: !!message.stopped });
       sendResponse({ ok: true });
       break;
   }
@@ -323,7 +394,13 @@ let replayBanner = null;
 let replayStopping = false;
 let replayNextPressedFor = null;   // the step after which "Next step" was last pressed
 let replayPausedAt = null;
-function showReplayBanner(text, { done = false, failed = false, canStop = false, canNext = false, pausedAt = null } = {}) {
+let replayBannerTimer = null;
+// A result is read for 8 seconds. A run the person stopped themselves is no news to them: 3.
+const REPLAY_DONE_SHOWN_MS = 8000, REPLAY_STOPPED_SHOWN_MS = 3000;
+let replayDoneAt = 0;
+function showReplayBanner(text, { done = false, failed = false, stopped = false, canStop = false, canNext = false, pausedAt = null } = {}) {
+  // A progress message that was on its way when the run ended: the result stays.
+  if (!done && Date.now() - replayDoneAt < 1500) return;
   if (!replayBanner) {
     replayBanner = document.createElement('div');
     replayBanner.id = 'qa-capture-replay-banner';
@@ -373,14 +450,15 @@ function showReplayBanner(text, { done = false, failed = false, canStop = false,
     (document.body || document.documentElement).appendChild(replayBanner);
   }
   const [label, next, stop] = replayBanner.children;
-  if (done) replayStopping = false;
+  if (done) { replayStopping = false; replayDoneAt = Date.now(); }
   replayPausedAt = canNext ? pausedAt : null;
   // Once Stop is pressed the bar says so until the run reports its end.
   if (!replayStopping) label.textContent = text;
   next.style.display = canNext && !done && !replayStopping ? '' : 'none';
   stop.style.display = canStop && !done ? '' : 'none';
-  replayBanner.style.background = done ? (failed ? T.status.danger.solid : T.status.success.solid) : T.brand[600];
-  if (done) setTimeout(() => { replayBanner?.remove(); replayBanner = null; }, 8000);
+  replayBanner.style.background = done && !stopped ? (failed ? T.status.danger.solid : T.status.success.solid) : T.brand[600];
+  clearTimeout(replayBannerTimer);
+  if (done) replayBannerTimer = setTimeout(() => { replayBanner?.remove(); replayBanner = null; }, stopped ? REPLAY_STOPPED_SHOWN_MS : REPLAY_DONE_SHOWN_MS);
 }
 
 // ============================================================
@@ -462,30 +540,12 @@ function wireSyncStatus() {
 // One recorded step, from any source: counted, noted for network anchoring, queued for
 // the backend, and reported to the service worker (badge; and, for the kinds that can
 // cause a page load, the time the next page's navigation step is judged against).
-// A password (or a card number, a code) was typed: said once per recording, in words,
-// that it is kept as a secret. In the test it reads "the saved password", never the text.
-// Said while the person is still typing it (the step itself is made only when they go
-// on, often with the click that leaves the page), and once for a whole recording:
-// `keptLog.secretSaid` goes with the recording from page to page.
-function saySecretKept(what = 'password') {
-  if (uiState.secretSaid || keptLog.secretSaid) return;
-  uiState.secretSaid = true;
-  keptLog.secretSaid = true;
-  persistKept();
-  showInfoToast(`Your ${what} is kept secret in the test.`, { duration: 2500 });
-}
-document.addEventListener('input', (e) => {
-  try {
-    if (!recorder || uiState.isPaused || uiState.secretSaid || keptLog.secretSaid) return;
-    const el = e.target;
-    if (!el || el.nodeType !== 1 || el.closest?.('#qa-capture-overlay, [data-qa-extension]')) return;
-    const name = secretFieldName(el);
-    if (!name) return;
-    saySecretKept(String(savedValueWords(`{{${name}}}`) || '').replace(/^the saved /, '') || 'password');
-  } catch { /* a note only */ }
-}, true);
+// Nothing is said on the page when a step is recorded: the person is testing their site,
+// not reading ours (owner, 2026-12-18: "we should be in the background observing, not
+// populate messages to users"). A typed password is kept as a secret without a note about
+// it, a download is a step without a note about it; both read plainly in the popup's list
+// and on the test's page.
 function recordStep(action, { undoable = true, element = null } = {}) {
-  if (action.actionType === 'fill' && action.secretValue != null) saySecretKept(String(savedValueWords(action.value) || '').replace(/^the saved /, '') || 'password');
   actionCount++;
   uiState.actionCount = actionCount;
   noteStepForNetwork(action);
@@ -718,8 +778,9 @@ async function copyLastStep() {
   showToast(`<div>Step copied. Paste it into a test on the dashboard.</div>`, { border: T.brand[500], duration: 2500 });
 }
 
-// An undo is confirmed where the person already looks: the step counter goes down and
-// blinks once (a note in the corner said the same a second time: the owner, 2026-12-15).
+// An undo, and a check that was added, are confirmed where the person already looks: the
+// step counter changes and blinks once. No note in the corner (owner, 2026-12-15 and again
+// 2026-12-18).
 function flashStepCount() {
   try {
     const el = document.querySelector('#qa-capture-overlay')?.shadowRoot?.querySelector('[data-testid="step-count"]') || document.querySelector('#qa-capture-overlay [data-testid="step-count"]');
@@ -747,10 +808,7 @@ async function undoLastStep() {
   }
   // A remembered value that was taken back is no longer put into what is typed next.
   if (action.actionType === 'remember') { try { forgetRemembered(JSON.parse(action.value || '{}').name); } catch { /* not a spec */ } }
-  // Which step went, in the words it had when it was added ("Removed: Check" told nothing).
   flashStepCount();
-  // Which step went, in one short line (the counter alone did not say which: second look, 2026-12-15).
-  showToast(`<div style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 250px;">Removed: ${escapeHtml(saidStep(action))}</div>`, { border: T.neutral[500], duration: 2000 });
   updateUI();
   forgetCopyable(action.clientId);
   if (SyncService.removeQueued(action.clientId)) return; // never sent
@@ -1090,7 +1148,6 @@ function recordDownloads() {
     stamp = Math.max(d.at, (sign.after || 0) + 1, stamp + 1);
     const action = buildDownloadAction({ fileName: d.fileName, rules: defaultDownloadRules(d.fileName) }, stamp);
     recordStep(action);
-    showInfoToast(`Recorded: a file is downloaded${d.fileName && d.fileName !== 'download' ? ` (${d.fileName})` : ''}. What is checked about it can be changed on the test page.`);
   }
   updateUI();
 }
@@ -1109,7 +1166,7 @@ function saySignedIn() {
     let sign = null;
     try { sign = signedInSign(document); } catch { sign = null; }
     if (!sign) return false;
-    showNotice(SIGNED_IN_LINE, { lasts: 15000 });
+    showNotice(SIGNED_IN_LINE);
     return true;
   };
   if (!look()) signedInTimer = setTimeout(look, 1500);
@@ -1126,7 +1183,7 @@ async function startRecording(projectId, title, insert = null) {
   uiState.isNetworkPanelOpen = false;
   uiState.isPaused = false;
   uiState.notice = null; uiState.saveState = null; uiState.saveFailure = null;
-  uiState.stepCount = 0; uiState.syncReason = null; uiState.secretSaid = false;
+  uiState.stepCount = 0; uiState.syncReason = null;
   hideSavedBanner();
   uiState.insertInfo = insert ? { testName: insert.testName || title || '', afterSequence: Number(insert.afterSequence) || 0 } : null;
   clearUndo();
@@ -1215,10 +1272,9 @@ async function loadProjectFigma(projectId) {
 // Shared by startRecording and restoreIfRecording so both paths record identically.
 function createRecorder() {
   const r = new EventRecorder((action, element) => {
-    const names = applyRemembered(action);
+    applyRemembered(action);
     recordStep(action, { element });
     if (action.actionType?.startsWith('assert-')) { showAssertionFeedback(element, action); noteCheckAdded(); }
-    else if (names.length) showToast(`<div style="color: ${T.neutral[100]}; font-weight: 600;">That is the remembered ${escapeHtml(names.join(' and '))}</div><div style="color: ${T.neutral[400]}; margin-top: 2px;">Each run types whatever it is then</div>`, { border: T.brand[500], color: T.neutral[200], duration: 3500 });
     updateUI();
   });
   r.onAssertSkipped = (reason) => showInfoToast(reason);
@@ -1273,7 +1329,6 @@ async function finishRecording() {
   // Read before the save closes the test: its name and id, for the line that says it was saved.
   let finished = null;
   try { finished = await StorageService.getSessionState(); } catch { finished = null; }
-  const wasInsert = !!uiState.insertInfo;
   const insertName = uiState.insertInfo?.testName || '';
 
   // Design and spacing checks were queued the moment they were added; completeSession
@@ -1319,16 +1374,8 @@ async function finishRecording() {
     StorageService.remove('projectConfig'),
     StorageService.remove('savedChecks'),
   ]);
-  // The toolbar is gone: say on the page that the test was saved, under which name and with
-  // how many steps, and where it is (usability review, 2026-12-06: "the toolbar just
-  // disappears"). The number is the platform's own, read after it tidied the steps.
-  const added = wasInsert ? keptCount(keptLog.steps) : null;
-  showSavedBanner({ sessionId: finished?.sessionId || null, title: wasInsert ? insertName : (finished?.title || ''), steps: added, added: wasInsert });
-  if (finished?.sessionId && !wasInsert) {
-    SyncService.fetchSession(finished.sessionId)
-      .then(({ session, actions }) => showSavedBanner({ sessionId: finished.sessionId, title: session?.title || finished.title || '', steps: actions.length, added: false }, { keep: true }))
-      .catch(() => { /* the line stays without the number */ });
-  }
+  // The press on Stop is answered by a short line where the toolbar was: the service
+  // worker asks for it (RECORDER_SAVED) once it knows where the saved test was opened.
   return { unsent: 0, completed: true };
 }
 
@@ -1337,18 +1384,18 @@ async function finishRecording() {
 // invisible to a later recording through data-qa-extension. It stays until it is closed,
 // the page is left, or a minute has passed.
 let savedBanner = null;
-const SAVED_LASTS_MS = 8000;
+const SAVED_LASTS_MS = 8000;   // a recording that ended by itself, or was not saved
+const SAVED_SHORT_MS = 3000;   // a plain "Saved" after Stop
 let savedBannerTimer = null;
 function hideSavedBanner() { clearTimeout(savedBannerTimer); savedBanner?.remove(); savedBanner = null; }
-function showSavedBanner({ sessionId = null, title = '', steps = null, added = false, text = null, tone = 'success' } = {}, { keep = false } = {}) {
-  if (keep && !savedBanner) return;   // closed meanwhile: a late answer does not bring it back
+function showSavedBanner({ sessionId = null, title = '', steps = null, added = false, text = null, tone = 'success' } = {}, { lasts = SAVED_LASTS_MS, open = true } = {}) {
   hideSavedBanner();
   const bar = document.createElement('div');
   bar.id = 'qa-capture-saved';
   bar.setAttribute('data-qa-extension', 'true');
   bar.setAttribute('role', 'status');
   Object.assign(bar.style, {
-    all: 'initial', position: 'fixed', top: '12px', left: '50%', transform: 'translateX(-50%)', zIndex: '2147483646',
+    all: 'initial', position: 'fixed', bottom: '12px', left: '50%', transform: 'translateX(-50%)', zIndex: '2147483646',
     display: 'flex', alignItems: 'center', gap: '12px', maxWidth: 'min(680px, calc(100vw - 24px))', boxSizing: 'border-box',
     padding: '5px 5px 5px 12px', borderRadius: '10px', background: T.neutral[900], color: T.neutral[100],
     border: `1px solid ${tone === 'success' ? T.neutral[700] : T.status.warning.solid}`,
@@ -1372,7 +1419,7 @@ function showSavedBanner({ sessionId = null, title = '', steps = null, added = f
     Object.assign(b.style, { all: 'initial', cursor: 'pointer', flexShrink: '0', font: `600 12px/1 ${fontStack}`, padding: '7px 10px', borderRadius: '7px', color: primary ? T.neutral[0] : T.neutral[300], background: primary ? T.brand[600] : 'transparent', border: `1px solid ${primary ? T.brand[600] : T.neutral[600]}`, whiteSpace: 'nowrap' });
     return b;
   };
-  if (sessionId) {
+  if (sessionId && open) {
     const open = button('Open the test', true);
     open.setAttribute('data-testid', 'saved-open');
     open.addEventListener('click', (e) => {
@@ -1392,8 +1439,10 @@ function showSavedBanner({ sessionId = null, title = '', steps = null, added = f
   // dashboard opens in another tab: the line waits for them here).
   // The pointer often rests where Stop was, which is where this line appears: it waits for
   // the pointer once, not for ever.
-  let waited = 0;
-  const startTimer = () => { clearTimeout(savedBannerTimer); savedBannerTimer = setTimeout(() => { if (savedBanner === bar && bar.matches(':hover') && waited++ < 1) { startTimer(); return; } hideSavedBanner(); }, SAVED_LASTS_MS); };
+  // The short line after Stop appears where Stop was, so the pointer is always on it: it
+  // does not wait at all.
+  let waited = lasts <= SAVED_SHORT_MS ? 1 : 0;
+  const startTimer = () => { clearTimeout(savedBannerTimer); savedBannerTimer = setTimeout(() => { if (savedBanner === bar && bar.matches(':hover') && waited++ < 1) { startTimer(); return; } hideSavedBanner(); }, lasts); };
   if (document.hidden) { const onShow = () => { if (document.hidden) return; document.removeEventListener('visibilitychange', onShow); if (savedBanner === bar) startTimer(); }; document.addEventListener('visibilitychange', onShow); }
   else startTimer();
 }
@@ -1796,8 +1845,8 @@ function activateSpacingMeasurer() {
           namePartsPlainly(action, { first: measurement.padding?.inner?.node, second: measurement.padding?.container?.node });
           saveCheck(action, 'spacing');
           const p = action.visualCheckData.expectedPadding;
-          const dist = Object.keys(p).map(side => `${side} ${p[side]} px`).join(', ');
-          showCheckAdded(action, `Now: ${dist}`);
+          showCheckAdded();
+          leaveSpacingSoon(300);
         }, { inner: seenPart(measurement.padding?.inner?.node), box: boxAround(measurement.padding?.inner?.node, measurement.padding?.container?.node) });
         return;
       }
@@ -1812,15 +1861,24 @@ function activateSpacingMeasurer() {
       }
       namePartsPlainly(action, { first: measurement.element1?.node, second: measurement.element2?.node });
       saveCheck(action, 'spacing');
-      const d = action.visualCheckData || {};
-      const dist = [d.expectedH != null ? `${d.expectedH} px across` : null, d.expectedV != null ? `${d.expectedV} px down` : null].filter(Boolean).join(', ');
-      showCheckAdded(action, dist ? `Now: ${dist}` : '');
+      showCheckAdded();
+      leaveSpacingSoon();
     }
   );
   updateUI();
 }
 
+// A spacing check was added: the marks on the page show what was measured for a moment,
+// then the recorder is back to recording by itself, like after every other check ("Done"
+// had to be pressed to leave: independent review, 2026-12-18).
+let spacingLeave = null;
+function leaveSpacingSoon(ms = 1500) {
+  clearTimeout(spacingLeave);
+  spacingLeave = setTimeout(() => { if (uiState.activeCheck?.kind === 'spacing' && uiState.isMeasuring) finishCheck(); }, ms);
+}
+
 function deactivateSpacingMeasurer() {
+  clearTimeout(spacingLeave);
   uiState.isMeasuring = false;
   recorder?.setSuppressed(false);
   spacingMeasurer?.deactivate();
@@ -2027,7 +2085,7 @@ function openOnDashboard(message, what = 'It') {
 }
 
 function showInfoToast(message, { duration } = {}) {
-  showToast(`<div>${escapeHtml(message)}</div>`, { border: T.status.warning.solid, ...(duration ? { duration } : {}) });
+  showToast(`<div>${escapeHtml(message)}</div>`, { border: T.neutral[500], ...(duration ? { duration } : {}) });
 }
 
 // `detail` overrides the element description (used for URL / typed-text assertions).
@@ -2057,50 +2115,15 @@ function showAssertionFeedback(element, action, detail = null) {
   // 2. A note that says what was added, as a sentence a person recognises. Of what a
   // caller passes along only where it is ("inside the frame …") is a second line: the
   // rest said the same thing in other words.
-  showCheckAdded(action, /^inside /.test(String(detail || '')) ? detail : '');
+  showCheckAdded();
 }
-// "✓ Check added: the page does not say “Sauce Labs Bike Light”". `note` is a second,
-// smaller line (where it is, what it measured). Never the step's kind as a label ("Text
-// absent #19"), a tag or a name from the site's code (usability review, 2026-12-06).
-// No number: "Check 5" was saved as step 6, because a check on what the page sent is filed
-// under the step that caused it and the ones after it move down (second review, 2026-12-07).
-// A check that is NOT true on the page now ("Add anyway") gets a yellow note that says so:
-// it was the same green tick as a good one. `addingNotNow` is set by the card that adds it.
-let addingNotNow = null;   // null | true | (action) => boolean, for the adds made right now
-function addingWith(notNow, add) {
-  addingNotNow = notNow || null;
-  try { add(); } finally { addingNotNow = null; }
-}
-function showCheckAdded(action, note = '') {
-  const said = action.actionType === 'remember' ? plainStepWords(action).detail : checkSaid(action);
-  let notNow = false;
-  try { notNow = typeof addingNotNow === 'function' ? !!addingNotNow(action) : addingNotNow === true; } catch { notNow = false; }
-  const head = action.actionType === 'remember'
-    ? `Remembered ${said || 'a value'}`
-    : `Check added${said ? `: ${said}` : ''}`;
-  if (notNow && action.actionType !== 'remember') {
-    showToast(`
-      <div data-testid="check-added" data-not-now="true" style="color: ${T.status.warning.dark.fg}; font-weight: 600; word-break: break-word;">${escapeHtml(head)}</div>
-      <div style="color: ${T.neutral[200]}; font-size: 11px; margin-top: 2px; word-break: break-word;">It is not true on the page now. A run fails here unless the page changes first.</div>
-      ${note ? `<div style="color: ${T.neutral[400]}; font-size: 11px; margin-top: 2px; word-break: break-word;">${escapeHtml(note)}</div>` : ''}
-    `, { border: T.status.warning.solid, color: T.neutral[200], duration: 7000 });
-    return;
-  }
-  // One note at a time: checks added one after the other (the whole-page card adds up to
-  // five, spacing adds pair after pair) count up in the same note instead of piling up
-  // over the corner of the page (review, 2026-12-15).
-  if (uiState.activeCheck && !uiState.cardMode && uiState.activeCheck.kind === 'spacing') return;   // the line under the toolbar counts them, the marks on the page show the distance
-  const before = addedNote && addedNote.el.isConnected ? addedNote : null;
-  if (before) before.el.remove();
-  const count = (before ? before.count : 0) + 1;
-  const el = showToast(count > 1
-    ? `<div data-testid="check-added" style="font-weight: 600;">${count} checks added</div>`
-    : `<div data-testid="check-added" style="font-weight: 600; word-break: break-word; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;">${escapeHtml(head)}</div>
-       ${note ? `<div style="color: ${T.neutral[400]}; font-size: 11px; margin-top: 2px; word-break: break-word;">${escapeHtml(note)}</div>` : ''}`,
-  { duration: 2500 });
-  addedNote = { el, count };
-}
-let addedNote = null;
+// A check that was added is shown, not said: the ring above on what was checked, and the
+// step counter going up with a blink. The note in the corner ("Check added: …", then
+// "2 checks added") repeated what the card had just shown (owner, 2026-12-18). A check
+// that is not true on the page now was already marked so on its card, where "Add anyway"
+// was pressed.
+function addingWith(_notNow, add) { add(); }
+function showCheckAdded() { flashStepCount(); }
 
 function setAssertMode(enabled) {
   uiState.isAsserting = !!enabled;
@@ -2208,14 +2231,27 @@ function finishCheck({ keepPanels = false } = {}) {
   // card, with what was ticked there still ticked: before, those ticks were lost.
   if (!keepPanels && pageCardKeep && prev && ['page-health', 'looks-same', 'accessible'].includes(prev.kind)) {
     const keep = pageCardKeep; pageCardKeep = null;
+    // The panel added its check and nothing else is ticked on the card: done, back to
+    // recording. Before, the card came back and "Add check" had to be found a second
+    // time with nothing left to add (independent review, 2026-12-18).
+    if (pageCardDone(keep)) { updateUI(); return; }
     startCheck('page');
     if (uiState.pageCard) { uiState.pageCard = { ...uiState.pageCard, keep: keep.state, added: keep.added || {} }; updateUI(); }
     return;
   }
   if (!keepPanels) updateUI();
 }
-// "options" on "The whole page" opened a full panel: { state (the card's ticks and words), added }.
+// "options" on "The whole page" opened a full panel: { state (the card's ticks and words), added, before }.
 let pageCardKeep = null;
+// Whether that panel added its check and the card has no other line waiting to be added.
+function pageCardDone(keep) {
+  const line = { 'page-health': 'healthy', 'looks-same': 'looks', accessible: 'accessible' }[keep.kind];
+  const added = keep.added || {}, before = keep.before || {}, st = keep.state || {};
+  if (!line || !added[line] || before[line]) return false;
+  const words = (v) => !!String(v || '').trim();
+  return !((st.addressOn && words(st.what === 'title' ? st.title : st.address)) || (st.saysOn && words(st.text))
+    || (st.healthy && !added.healthy) || (st.looks && !added.looks) || (st.accessible && !added.accessible));
+}
 
 function noteCheckAdded() {
   if (uiState.activeCheck) uiState.activeCheck = { ...uiState.activeCheck, added: (uiState.activeCheck.added || 0) + 1 };
@@ -3778,7 +3814,7 @@ const overlayHandlers = {
     const added = uiState.pageCard?.added || {};
     startCheck(kind);
     if (kind === 'looks-same') openLooks(null); else if (kind === 'accessible') openA11y(null);
-    pageCardKeep = { state: state || null, added: { ...added }, kind };
+    pageCardKeep = { state: state || null, added: { ...added }, before: { ...added }, kind };
   },
   onThingNumber: () => openThingNumber(),
   onPanelSide: () => { uiState.panelSide = uiState.panelSide === 'left' ? 'right' : 'left'; updateUI(); },
@@ -3879,10 +3915,14 @@ const overlayHandlers = {
       if (el) {
         el.scrollIntoView({ behavior: 'smooth', block: 'center' });
         // Flash highlight
-        const prev = el.style.outline;
+        // A second press while the first is still shown must not take the highlight for the
+        // element's own outline (it then stayed on the page for good).
+        const shown = scrollMarks.get(el);
+        if (shown) clearTimeout(shown.timer);
+        const prev = shown ? shown.prev : { outline: el.style.outline, offset: el.style.outlineOffset };
         el.style.outline = `3px solid ${T.brand[500]}`;
         el.style.outlineOffset = '2px';
-        setTimeout(() => { el.style.outline = prev; el.style.outlineOffset = ''; }, 2000);
+        scrollMarks.set(el, { prev, timer: setTimeout(() => { el.style.outline = prev.outline; el.style.outlineOffset = prev.offset; scrollMarks.delete(el); }, 2000) });
       }
     } catch {}
   },
@@ -3990,6 +4030,8 @@ function unmountOverlay() {
   overlayMounted = false;
 }
 
+const scrollMarks = new WeakMap();
+
 // ============================================================
 // Auto-restore on page load / navigation
 // ============================================================
@@ -4004,14 +4046,17 @@ async function restoreIfRecording({ adopted = false } = {}) {
     const { swRecordingState: stored, recordingEnded: ended } = await chrome.storage.local.get(['swRecordingState', 'recordingEnded']);
     // A recording ended on this tab while no page of it could be told (it was loading):
     // this page says it. Asked only when such a note exists, so an idle extension stays idle.
-    if (ended && !adopted) {
+    // Never over a recording: a new one may have started in this tab meanwhile.
+    if (ended && !adopted && !stored?.isRecording) {
       chrome.runtime.sendMessage({ type: 'RECORDING_ENDED_HERE' })
-        .then((r) => { if (r?.mine) showSavedBanner({ sessionId: r.sessionId || null, text: String(r.text || 'The recording ended.'), tone: r.saved === false ? 'warning' : 'success' }); })
+        .then((r) => { if (r?.mine && !recorder) showSavedBanner({ sessionId: r.sessionId || null, text: String(r.text || 'The recording ended.'), tone: r.saved === false ? 'warning' : 'success' }); })
         .catch(() => {});
     }
-    if (!stored?.isRecording) return;
+    // `starting`: Record was pressed while this page was still loading. The recording
+    // begins when RECORDER_START arrives; what is stored now belongs to the test before it.
+    if (!stored?.isRecording || stored.starting) return;
     const bgState = await chrome.runtime.sendMessage({ type: 'GET_STATE' });
-    if (!bgState?.isRecording) return;
+    if (!bgState?.isRecording || bgState.starting) return;
     // Only the recorded tab resumes. The SW addresses pause/stop/network to that one tab,
     // so a recorder in any other tab (the dashboard opened from "View steps", a tab the
     // user glanced at) would record steps nobody asked for and never be told to stop.
@@ -4070,6 +4115,9 @@ async function restoreIfRecording({ adopted = false } = {}) {
     } else uiState.insertInfo = null;
     await loadCopyLog(sessionState.sessionId);
     await loadStepLog(sessionState.sessionId);
+    // The stored count is what the server has; the steps still waiting to be sent (the
+    // click that made this page load) count too. See resumeCount.
+    actionCount = resumeCount({ storedCount: sessionState.actionCount, workerCount: bgState.actionCount, stepLog: stepLog.steps });
     await loadRemembered(sessionState.sessionId);
     await loadKept(sessionState.sessionId);
     wireSyncStatus();

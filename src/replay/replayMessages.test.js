@@ -10,7 +10,7 @@ test('the banner says the result, not just that the run ended', () => {
 });
 
 test('a stopped run is a failed run with its reason', () => {
-  assert.equal(replayDoneText({ failed: true, failedStep: 3, stopped: true }), 'Test failed at step 3: you stopped the run. The remaining steps were not run.');
+  assert.equal(replayDoneText({ failed: true, failedStep: 3, stopped: true }), 'You stopped the run at step 3. The steps after it were not run.');
 });
 
 test('progress names the step', () => {

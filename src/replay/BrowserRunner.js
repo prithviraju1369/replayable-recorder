@@ -106,6 +106,11 @@ export function createBrowserRunner(deps) {
   // are reported as not run, and the run is failed with the reason. `STOP` is what the
   // step's own promise is raced against, so a 15 s wait does not hold the stop up.
   const STOP = Object.freeze({ stopRun: true });
+  // The page is told the run ended the moment Stop takes effect (`tellStopped` in execute),
+  // not after every step left has been reported to the platform: with a long test that
+  // took many seconds, and the bar said "Stopping the test…" all that time (owner, 2026-12-18).
+  let doneTold = false;
+  const NOT_RUN_AT_ONCE = 4;   // "not run" results sent at a time
   let stopRequested = false;
   let stopWaiters = [];
   function stop() {
@@ -688,6 +693,13 @@ export function createBrowserRunner(deps) {
     let failedStep = null;      // 1-based position of the first step that failed
     let failedError = null;
     let stoppedAt = null;       // index of the first step that was not run
+    // Stop took effect: the page says so now. The steps left are reported after it.
+    const tellStopped = async () => {
+      if (doneTold) return;
+      const told = tabs.sendMessage(tabId, { type: 'REPLAY_DONE', failed: true, failedStep, error: STOPPED_REASON, stopped: true, total: actions.length })
+        .then(() => { doneTold = true; }).catch(() => { /* the page is loading: it is told when the run is closed */ });
+      await Promise.race([told, sleep(500)]);
+    };
     // The steps this run does: a dialog's answer is never armed for a step that is turned off.
     const live = withoutTurnedOff(actions);
     // One step's own work, apart from reporting it. Raced against the Stop button.
@@ -824,6 +836,7 @@ export function createBrowserRunner(deps) {
           // Abandoned mid-step: it may or may not have acted, so it is not a pass.
           hasFailure = true;
           if (failedStep == null) { failedStep = i + 1; failedError = STOPPED_REASON; }
+          await tellStopped();
           await report(runId, { actionId: action.id, sequence: action.sequence, status: 'failed', errorMessage: STOPPED_STEP_MESSAGE, selectorUsed: null, executionTimeMs: Date.now() - startTime });
           stoppedAt = i + 1;
           break;
@@ -858,9 +871,16 @@ export function createBrowserRunner(deps) {
       // Every step has exactly one result: the ones never reached say so.
       hasFailure = true;
       if (failedStep == null) { failedStep = Math.min(stoppedAt + 1, actions.length); failedError = STOPPED_REASON; }
-      for (let j = stoppedAt; j < actions.length; j++) {
-        try { await report(runId, { actionId: actions[j].id, sequence: actions[j].sequence, status: 'skipped', errorMessage: NOT_RUN_MESSAGE, selectorUsed: null, executionTimeMs: 0 }); } catch { /* the run is failed below either way */ }
-      }
+      await tellStopped();
+      // A few at a time: one after the other, a long test kept the run open for many seconds.
+      let next = stoppedAt;
+      const send = async () => {
+        while (next < actions.length) {
+          const a = actions[next++];
+          try { await report(runId, { actionId: a.id, sequence: a.sequence, status: 'skipped', errorMessage: NOT_RUN_MESSAGE, selectorUsed: null, executionTimeMs: 0 }); } catch { /* the run is failed below either way */ }
+        }
+      };
+      await Promise.all(Array.from({ length: Math.min(NOT_RUN_AT_ONCE, actions.length - stoppedAt) }, send));
     }
     await api(`/api/runs/${runId}/status`, { method: 'PUT', body: { status: hasFailure ? 'failed' : 'completed' } });
     return { failed: hasFailure, ...(hasFailure ? { failedStep, error: stopped ? STOPPED_REASON : failedError } : {}), ...(stopped ? { stopped: true } : {}) };
@@ -881,7 +901,7 @@ export function createBrowserRunner(deps) {
 
   async function start({ sessionId, environmentId = null, openResults = false, dashboardUrl = null, newWindow = false, allowedHosts = null, speed = 'normal' }) {
     if (current) throw new Error('A test is already running in this browser');
-    stopRequested = false; stopWaiters = []; nextWaiter = null;
+    stopRequested = false; stopWaiters = []; nextWaiter = null; doneTold = false;
     speed = normalizeSpeed(speed);
     if (isRecording && isRecording()) throw new Error('Stop the recording before running a test');
     const { run, job } = await api(`/api/sessions/${sessionId}/run`, { method: 'POST', body: { execution: 'browser', environmentId: environmentId || undefined, triggeredBy: 'extension', recorder: recorderVersion() || undefined, timezone: browserTimezone() || undefined } });
@@ -922,11 +942,13 @@ export function createBrowserRunner(deps) {
         tabs.onRemoved?.removeListener(onTabRemoved);
         const lastTab = current?.tabId ?? tab.id;
         try { await storage.remove([ACTING_KEY, ...stepDialogs.slots.map(n => `${DIALOG_STORAGE_PREFIX}${n}`)]); } catch { /* best effort */ }
-        try { await tabs.sendMessage(lastTab, { type: 'REPLAY_DONE', ...outcome, total: job.actions.length }); } catch { /* tab gone */ }
+        if (!doneTold) { try { await tabs.sendMessage(lastTab, { type: 'REPLAY_DONE', ...outcome, total: job.actions.length }); } catch { /* tab gone */ } }
         if (!(isRecording && isRecording())) await unregisterInterceptor();
         await clear();
         onProgress({ done: true, runId: run.id, ...outcome });
-        if (openResults && dashboardUrl) { try { await tabs.create({ url: `${dashboardUrl}/runs/${run.id}/results` }); } catch { /* ignore */ } }
+        // A run the person stopped does not take them to its results: they know what happened,
+        // and a new tab in front of their site is one more thing to close (review, 2026-12-18).
+        if (openResults && dashboardUrl && !outcome?.stopped) { try { await tabs.create({ url: `${dashboardUrl}/runs/${run.id}/results` }); } catch { /* ignore */ } }
       }
     })();
     return { runId: run.id, tabId: tab.id, total: job.actions.length, speed };

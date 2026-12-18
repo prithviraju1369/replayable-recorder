@@ -140,6 +140,9 @@ export default function NetworkPanel({ events, steps = {}, acted = false, onClos
     }
     setSelectedIds(new Set());
     setModalRequests(null);
+    // The check is added: the list goes too and the person is back on their page ("Close"
+    // had to be found afterwards: independent review, 2026-12-18).
+    onClose();
   };
 
   return (
@@ -159,7 +162,7 @@ export default function NetworkPanel({ events, steps = {}, acted = false, onClos
         <IconButton onClick={() => setPatternForm(v => !v)} active={patternForm} title="Say that something must never be sent, even if it is not in this list" word="Must never be sent…"><Icon name="ban" size={12} /></IconButton>
         <IconButton onClick={onClear} title="Clear the list" word="Clear the list"><Icon name="trash" size={12} /></IconButton>
       </div>
-      {patternForm && <NotCalledPatternForm onCancel={() => setPatternForm(false)} onSubmit={(cfg) => { onTrack(null, cfg); setPatternForm(false); }} />}
+      {patternForm && <NotCalledPatternForm onCancel={() => setPatternForm(false)} onSubmit={(cfg) => { onTrack(null, cfg); setPatternForm(false); onClose(); }} />}
       <div style={searchRowStyle}>
         <div style={{ position: 'relative', flex: 1 }}>
           <span aria-hidden="true" style={{ position: 'absolute', left: '9px', top: '50%', transform: 'translateY(-50%)', color: chrome.subtle, pointerEvents: 'none', display: 'flex' }}><Icon name="search" size={13} /></span>
@@ -817,7 +820,7 @@ const checkboxStyle = { width: '14px', height: '14px', minWidth: 0, margin: 0, p
 
 const panelStyle = {
   ...darkSurface({ r: radius.xl }),
-  position: 'fixed', right: '12px', top: '56px', maxHeight: 'calc(100vh - 68px)', width: '372px', maxWidth: 'calc(100vw - 24px)',
+  position: 'fixed', right: '12px', top: '56px', maxHeight: 'calc(100vh - 116px)', width: '372px', maxWidth: 'calc(100vw - 24px)',
   display: 'flex', flexDirection: 'column', overflow: 'hidden',
   zIndex: 2147483646,
   pointerEvents: 'auto',
@@ -876,8 +879,10 @@ const secondaryButtonStyle = {
 };
 
 const modalOverlayStyle = {
-  position: 'fixed', inset: 0, background: alpha(T.neutral[950], 0.6),
-  backdropFilter: 'blur(2px)', WebkitBackdropFilter: 'blur(2px)',
+  // No dark, blurred layer over the site: the window stands on the page, which stays
+  // readable around it (independent review, 2026-12-18). Clicks beside it still do not
+  // reach the page, so nothing is recorded by accident while it is open.
+  position: 'fixed', inset: 0, background: 'transparent',
   zIndex: 2147483647,
   display: 'flex', alignItems: 'center', justifyContent: 'center',
   pointerEvents: 'auto',

@@ -7,10 +7,12 @@
 // Only the placeholder form `{{ IDENT }}` counts: JSON specs and values that merely contain
 // braces are left alone. Network specs are inspected per JSON string field. A `dialog`
 // step's value is text the page produced, not input, so it is never inspected.
+import { fillNode, fillPlaces, placeNames, fillSelector } from './selectorVariables.js';
+
 const PLACEHOLDER = /\{\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*\}\}/g;
 // Several options of one list are kept as a JSON list of their words.
 const isSpec = (type, value) => JSON_SPEC_TYPES.has(type) || (type === 'select' && /^\s*\[/.test(String(value ?? '')));
-const JSON_SPEC_TYPES = new Set(['assert-network-request', 'assert-network-not-called', 'assert-element-has', 'assert-page', 'assert-list', 'assert-page-health', 'download', 'api-call', 'force-response', 'db-query', 'condition', 'email', 'assert-compare', 'browser', 'element', 'assert-browser']);
+const JSON_SPEC_TYPES = new Set(['assert-network-request', 'assert-network-not-called', 'assert-element-has', 'assert-page', 'assert-list', 'assert-page-health', 'download', 'api-call', 'force-response', 'db-query', 'condition', 'email', 'assert-compare', 'browser', 'element', 'assert-browser', 'assert-looks-same', 'assert-accessible', 'dialog', 'upload']);
 const NOT_INSPECTED = new Set(['dialog']);
 // A step that DEFINES a name ("Remember a value"): its own spec is never read as using one.
 const DEFINING_TYPES = new Set(['remember']);
@@ -23,18 +25,15 @@ function substituteString(text, variables) {
   if (typeof text !== 'string' || !text.includes('{{')) return text;
   return text.replace(PLACEHOLDER, (match, key) => (Object.prototype.hasOwnProperty.call(variables, key) ? String(variables[key] ?? '') : match));
 }
-function substituteDeep(node, variables) {
-  if (typeof node === 'string') return substituteString(node, variables);
-  if (Array.isArray(node)) return node.map(n => substituteDeep(n, variables));
-  if (node && typeof node === 'object') { const out = {}; for (const [k, v] of Object.entries(node)) out[k] = substituteDeep(v, variables); return out; }
-  return node;
-}
+// A selector inside the settings is filled in as a selector (selectorVariables.js).
+const substituteDeep = (node, variables) => fillNode(node, variables, substituteString);
 export function substituteRemembered(action, remembered = {}) {
   if (!action || !remembered || Object.keys(remembered).length === 0) return action;
   const type = action.action_type ?? action.actionType;
-  const out = { ...action, url: substituteString(action.url, remembered) };
+  const out = { ...action, url: substituteString(action.url, remembered), ...fillPlaces(action, remembered) };
   if (DEFINING_TYPES.has(type)) return out;
-  if (isSpec(type, action.value) && typeof action.value === 'string' && action.value.includes('{{')) {
+  if (type === 'drag') out.value = fillSelector(action.value, remembered);
+  else if (isSpec(type, action.value) && typeof action.value === 'string' && action.value.includes('{{')) {
     try { out.value = JSON.stringify(substituteDeep(JSON.parse(action.value), remembered)); } catch { out.value = substituteString(action.value, remembered); }
   } else out.value = substituteString(action.value, remembered);
   return out;
@@ -57,6 +56,7 @@ export function unresolvedVariable(action, variables = {}) {
   if (!action) return null;
   const vars = variables || {};
   const type = action.action_type ?? action.actionType;
+  for (const name of placeNames(action)) if (!Object.prototype.hasOwnProperty.call(vars, name)) return name;
   if (NOT_INSPECTED.has(type) || DEFINING_TYPES.has(type)) return firstUnresolved(action.url, vars);
   let inValue = null;
   if (isSpec(type, action.value) && typeof action.value === 'string' && action.value.includes('{{')) {

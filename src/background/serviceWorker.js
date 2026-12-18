@@ -20,7 +20,7 @@ import { recordIntoStartUrl, recordIntoRefusal } from './recordInto.js';
 // listener that exists when the worker first starts.
 registerWelcome();
 
-const state = { isRecording: false, isPaused: false, isInspecting: false, tabId: null, networkEventBuffer: [], networkBufferBytes: 0, networkEvicted: 0, ownBackend: null, actionCount: 0, capturedHeaders: {},
+const state = { isRecording: false, starting: false, isPaused: false, isInspecting: false, tabId: null, networkEventBuffer: [], networkBufferBytes: 0, networkEvicted: 0, ownBackend: null, actionCount: 0, capturedHeaders: {},
   // The recorded tab's latest main-frame commit: { id, url, transitionType, transitionQualifiers, timeStamp }.
   // With `lastInteractionAt` (when the last click / fill / key press step was recorded) the
   // content script of the page that loads next decides whether the load is a `navigate`
@@ -80,7 +80,10 @@ const rehydrated = new Promise((resolve) => {
     state.networkEventBuffer = swNetworkBuffer || [];
     state.networkBufferBytes = state.networkEventBuffer.reduce((n, e) => n + sizeOf(e), 0);
     state.ownBackend = `${resolveBackend(backendUrl)}/api/`;
-    if (swRecordingState?.isRecording) {
+    // A recording that was still being started when this worker went away never began on
+    // its page (see beginRecording): it is not brought back.
+    if (swRecordingState?.isRecording && swRecordingState.starting) chrome.storage.local.set({ swRecordingState: { ...swRecordingState, isRecording: false, starting: false, tabId: null } });
+    else if (swRecordingState?.isRecording) {
       state.isRecording = swRecordingState.isRecording;
       state.isPaused = swRecordingState.isPaused ?? false;
       state.tabId = swRecordingState.tabId ?? null;
@@ -101,7 +104,7 @@ const rehydrated = new Promise((resolve) => {
 
 function persistRecordingState() {
   chrome.storage.local.set({
-    swRecordingState: { isRecording: state.isRecording, isPaused: state.isPaused, tabId: state.tabId, actionCount: state.actionCount || 0, stepCount: state.stepCount || 0, capturedHeaders: state.capturedHeaders || {}, navigation: state.navigation || null, lastInteractionAt: state.lastInteractionAt || null, tabs: state.tabs || [], pendingTabSteps: state.pendingTabSteps || [], frameState: state.frameState || null, insert: state.insert || null },
+    swRecordingState: { isRecording: state.isRecording, starting: !!state.starting, isPaused: state.isPaused, tabId: state.tabId, actionCount: state.actionCount || 0, stepCount: state.stepCount || 0, capturedHeaders: state.capturedHeaders || {}, navigation: state.navigation || null, lastInteractionAt: state.lastInteractionAt || null, tabs: state.tabs || [], pendingTabSteps: state.pendingTabSteps || [], frameState: state.frameState || null, insert: state.insert || null },
   });
 }
 
@@ -299,7 +302,9 @@ async function desktopAppRunning() {
   } catch { return false; } finally { clearTimeout(t); }
 }
 // Returns { where: 'desktop' | 'tab', url }.
-async function openDashboardPath(dashboardPath, backend) {
+// `beside`: the tab the person is on stays in front, and the page opens in a tab right
+// after it (Stop: they are still on the site they were testing; owner, 2026-12-18).
+async function openDashboardPath(dashboardPath, backend, { beside = null } = {}) {
   const url = `${await resolveDashboardUrl(backend)}${dashboardPath}`;
   if (await desktopAppRunning()) {
     try {
@@ -307,6 +312,13 @@ async function openDashboardPath(dashboardPath, backend) {
       const r = await fetch(`http://127.0.0.1:${DESKTOP_OPEN_PORT}/open?path=${encodeURIComponent(dashboardPath)}`, { method: 'POST', cache: 'no-store' });
       if (r.ok) return { where: 'desktop', url };
     } catch { /* fall back to a tab */ }
+  }
+  if (beside != null) {
+    try {
+      const tab = await chrome.tabs.get(beside);
+      await chrome.tabs.create({ url, active: false, windowId: tab.windowId, index: tab.index + 1, openerTabId: tab.id });
+      return { where: 'tab', url, beside: true };
+    } catch { /* that tab is gone: in front, as before */ }
   }
   await chrome.tabs.create({ url, active: true });
   return { where: 'tab', url };
@@ -335,6 +347,50 @@ async function ensureContentScript(tabId) {
     await new Promise(r => setTimeout(r, 500));
   }
 }
+
+// ── "Copy an element" ──
+// Started from the popup, or with the keyboard shortcut (an open menu of the page closes
+// when the popup opens, so the shortcut is how something in a menu is copied).
+const COPY_ELEMENT_SAID = {
+  nothing: 'This element could not be copied. Try the one around it.',
+  frame: 'This element could not be copied: the frame it is in cannot be found again.',
+  clipboard: 'The browser did not allow copying on this page. Click the page once, then try again.',
+};
+let copyingIn = null;       // the tab an element is being picked in
+async function endCopyElement(inTab = null) {
+  const tab = copyingIn ?? inTab; copyingIn = null;
+  if (tab != null) await chrome.tabs.sendMessage(tab, { type: 'COPY_ELEMENT_END' }).catch(() => {});
+}
+// A frame that opens during the pick takes part in it too (a payment frame that loads late).
+chrome.webNavigation.onCompleted.addListener(({ tabId, frameId }) => {
+  if (tabId !== copyingIn) return;
+  if (frameId === 0) { copyingIn = null; return; }
+  chrome.tabs.sendMessage(tabId, { type: 'COPY_ELEMENT_PICK' }, { frameId }).catch(() => {});
+});
+async function startCopyElement(tabId) {
+  await rehydrated;
+  if (browserRunner.isReplaying()) return { error: 'A test is running in this browser. Wait for it to finish, then copy an element.' };
+  if (state.isRecording && (state.tabId === tabId || openTabOrdinal(tabId) >= 0)) return { error: 'Stop the recording first, then copy an element.' };
+  let frames = [];
+  try { frames = await chrome.webNavigation.getAllFrames({ tabId }) || []; } catch { frames = []; }
+  if (!frames.length) frames = [{ frameId: 0 }];
+  const started = await Promise.all(frames.map(async ({ frameId }) => {
+    const pick = () => chrome.tabs.sendMessage(tabId, { type: 'COPY_ELEMENT_PICK' }, { frameId });
+    try { if ((await pick())?.ok) return true; } catch { /* a tab opened before the extension was installed or updated */ }
+    try { await chrome.scripting.executeScript({ target: { tabId, frameIds: [frameId] }, files: ['content.js'] }); await new Promise(r => setTimeout(r, 150)); return !!(await pick())?.ok; } catch { return false; }
+  }));
+  const top = frames.findIndex(f => f.frameId === 0);
+  if (started[top]) copyingIn = tabId;
+  return started[top] ? { ok: true } : { error: 'This page cannot be used. Open your site and try again.' };
+}
+chrome.commands?.onCommand.addListener((command, tab) => {
+  if (command !== 'copy-element') return;
+  Promise.resolve(tab || chrome.tabs.query({ active: true, lastFocusedWindow: true }).then(t => t[0])).then(async (t) => {
+    if (!t?.id) return;
+    const r = await startCopyElement(t.id);
+    if (r.error) chrome.tabs.sendMessage(t.id, { type: 'COPY_ELEMENT_END', ok: false, said: r.error }, { frameId: 0 }).catch(() => {});
+  }).catch(() => {});
+});
 
 async function injectNetworkInterceptor(tabId) {
   try {
@@ -391,7 +447,7 @@ rehydrated.then(() => { syncCaptureListeners(); return browserRunner.recoverAfte
 
 // Everything a recording holds in the worker, back to idle.
 async function resetRecordingState() {
-  state.isRecording = false; state.isPaused = false; state.isInspecting = false;
+  state.isRecording = false; state.starting = false; state.isPaused = false; state.isInspecting = false;
   state.tabId = null;
   state.capturedHeaders = {};
   state.navigation = null; state.lastInteractionAt = null;
@@ -452,11 +508,11 @@ async function openInsertedSteps(sessionId) {
   } catch { return null; }
 }
 
-async function openSavedTest() {
+async function openSavedTest({ beside = null } = {}) {
   try {
     const { sessionState, backendUrl, openDashboardOnStop } = await chrome.storage.local.get(['sessionState', 'backendUrl', 'openDashboardOnStop']);
     if (openDashboardOnStop === false || !sessionState?.sessionId) return null;
-    return await openDashboardPath(`/sessions/${sessionState.sessionId}`, backendUrl);
+    return await openDashboardPath(`/sessions/${sessionState.sessionId}`, backendUrl, { beside });
   } catch { return null; }
 }
 
@@ -522,7 +578,10 @@ chrome.tabs.onRemoved.addListener(async (tabId) => {
     ? endedText({ why: 'tab-closed', saved: summary.steps, title: summary.title })
     : `The tab you were recording was closed and the recording was stopped. ${unsent > 0 ? `${unsent} ${unsent === 1 ? 'step is' : 'steps are'} not saved yet` : 'The test could not be marked as finished'}: open the extension and press Retry save.`;
   await chrome.storage.local.set({ recordingNotice: { text, saved, at: Date.now() } });
-  if (saved) await openSavedTest();
+  const opened = saved ? await openSavedTest() : null;
+  // The popup then opens on "Test saved" with this note above it: its start screen looked
+  // as if nothing had been kept (independent review, 2026-12-18).
+  if (saved && summary?.sessionId) await chrome.storage.local.set({ justSaved: { sessionId: summary.sessionId, inserted: false, opened: opened?.where || null, at: Date.now() } });
   try { await chrome.action.openPopup(); } catch { /* needs a focused window; the notice waits in storage */ }
 });
 
@@ -669,6 +728,20 @@ const OVERLAY_FONT_PATH = 'fonts/inter-latin-wght-normal.woff2';
 let overlayFontBase64 = null;
 
 const messageHandlers = {
+  // "Copy an element": the popup starts it for the tab the person looks at.
+  async COPY_ELEMENT_START(message) { return startCopyElement(message.tabId); },
+  // An element inside a frame: the page it is on, and how to find the frame again.
+  async COPY_ELEMENT_PLACE(_message, sender) {
+    if (!sender?.tab) return { error: 'No page' };
+    return { url: sender.tab.url || '', frameChain: await frameChainFor(sender.tab.id, sender.frameId) };
+  },
+  async COPY_ELEMENT_DONE(message, sender) {
+    if (!sender?.tab) return { ok: false };
+    copyingIn = null;
+    const said = message.cancelled ? '' : message.ok ? `Copied${message.name ? ` “${message.name}”` : ''}. In Replayable, open the element and choose “Paste a copied element”.` : (COPY_ELEMENT_SAID[message.why] || COPY_ELEMENT_SAID.nothing);
+    await chrome.tabs.sendMessage(sender.tab.id, { type: 'COPY_ELEMENT_END', ok: !!message.ok, said }).catch(() => {});
+    return { ok: true };
+  },
   // A picture of what the recorded tab shows now, for the recorder's own preview of a
   // "Looks the same as last time" check. Only for the tab that asks, and only its window.
   async CAPTURE_VISIBLE(_message, sender) {
@@ -767,15 +840,24 @@ async function beginRecording({ projectId, title, tabId, insert = null }) {
   await rehydrated;
   if (browserRunner.isReplaying()) throw new Error('A test is running in this browser. Wait for it to finish before recording.');
   if (state.isRecording) throw new Error('A recording is already in progress. Stop it before starting another.');
+  await endCopyElement(tabId); // its first click is the recording's
   let tab = null;
   try { tab = await chrome.tabs.get(tabId); } catch { tab = null; }
   const { backendUrl, dashboardInfo } = await chrome.storage.local.get(['backendUrl', 'dashboardInfo']);
   const base = resolveBackend(backendUrl);
   const page = recordablePage(tab?.url, { own: ownOrigins(base, dashboardInfo?.backend === base ? dashboardInfo.url : null) });
   if (!tab || !page.ok) throw new Error(UNRECORDABLE_MESSAGE);
-  state.isRecording = true; state.isPaused = false; state.tabId = tabId; state.capturedHeaders = {};
+  // `starting` until the page has answered RECORDER_START. On a page that is still loading
+  // that takes seconds, and the page's own script loads in between: it saw "this tab is
+  // being recorded" beside the PREVIOUS test (closed), took the recording for lost and
+  // ended the new one with "The recording ended by itself" (owner, 2026-12-18: "recording
+  // stopped but I just started recording"). While `starting`, a page that loads waits for
+  // RECORDER_START (content/index.js restoreIfRecording) and RECORDING_LOST is refused.
+  state.isRecording = true; state.starting = true; state.isPaused = false; state.tabId = tabId; state.capturedHeaders = {};
   state.navigation = null; state.lastInteractionAt = null; state.actionCount = 0; state.stepCount = 0;
-  chrome.storage.local.remove('justSaved').catch(() => {});
+  // What an earlier recording left to be said (it ended while its page could not be told,
+  // its tab was closed) is not said during this one.
+  chrome.storage.local.remove(['justSaved', ENDED_KEY, 'recordingNotice']).catch(() => {});
   state.tabs = [{ id: tabId, open: true }]; state.pendingTabSteps = []; state.frameState = null; tabNavigations.clear();
   state.insert = insert || null;
   try {
@@ -797,6 +879,8 @@ async function beginRecording({ projectId, title, tabId, insert = null }) {
     await resetRecordingState();
     throw err;
   }
+  state.starting = false;
+  persistRecordingState();
   BadgeService.setRecording();
   return { ok: true };
 }
@@ -809,6 +893,7 @@ Object.assign(messageHandlers, {
   // toolbar and the popup then offer "Retry save", which is this same message again.
   async STOP_RECORDING(_message, sender) {
     await rehydrated;
+    const recordedTab = state.tabId;
     let unsent = 0;
     let completed = true;
     let reached = false;
@@ -847,14 +932,22 @@ Object.assign(messageHandlers, {
     // Take the user to the saved test (setting `openDashboardOnStop`, on unless turned off).
     // Never when something is unsaved: a dashboard page would look like a finished test.
     // Steps added to an existing test: its page, at the new steps.
-    const opened = unsent === 0 && completed ? (insert ? await openInsertedSteps(insert.sessionId) : await openSavedTest()) : null;
+    const opened = unsent === 0 && completed ? (insert ? await openInsertedSteps(insert.sessionId) : await openSavedTest({ beside: recordedTab })) : null;
+    // The page answers the press with a short line that says where the test is (the person
+    // is still on their site). Not after steps were added to a test: that page came to the front.
+    if (reached && !insert && unsent === 0 && completed && recordedTab != null) {
+      try {
+        const { sessionState } = await chrome.storage.local.get(['sessionState']);
+        chrome.tabs.sendMessage(recordedTab, { type: 'RECORDER_SAVED', sessionId: sessionState?.sessionId || null, title: sessionState?.title || '', where: (opened?.beside ? 'beside' : opened?.where) || null }, { frameId: 0 }).catch(() => {});
+      } catch { /* the line is not said */ }
+    }
     // Stop was pressed on the page, so the popup was not there to say "saved": it says so the
     // next time it is opened (`justSaved`, read by the popup, for ten minutes).
     const fromPage = !!sender?.tab && !String(sender.url || '').startsWith(chrome.runtime.getURL(''));
     if (fromPage && unsent === 0 && completed) {
       try {
         const { sessionState } = await chrome.storage.local.get(['sessionState']);
-        if (sessionState?.sessionId) await chrome.storage.local.set({ justSaved: { sessionId: sessionState.sessionId, inserted: !!insert, opened: opened?.where || null, at: Date.now() } });
+        if (sessionState?.sessionId) await chrome.storage.local.set({ justSaved: { sessionId: sessionState.sessionId, inserted: !!insert, opened: (opened?.beside ? 'beside' : opened?.where) || null, at: Date.now() } });
       } catch { /* the popup then opens on its start screen, as before */ }
     }
     return { ok: true, opened, unsent, completed, ...(insert ? { inserted: true } : {}) };
@@ -872,8 +965,11 @@ Object.assign(messageHandlers, {
   // Shape: { host: { name: value } }; the backend keeps only hosts the session recorded on.
   // A page that loaded asks whether a recording ended on its tab without it (see tellEnded).
   async RECORDING_ENDED_HERE(_message, sender) {
+    await rehydrated;
     const { [ENDED_KEY]: ended } = await chrome.storage.local.get(ENDED_KEY);
     if (!ended) return { mine: false };
+    // A new recording is on: what the earlier one left is not said over it.
+    if (state.isRecording) { await chrome.storage.local.remove(ENDED_KEY); return { mine: false }; }
     if (Date.now() - (Number(ended.at) || 0) > 3 * 60 * 1000) { await chrome.storage.local.remove(ENDED_KEY); return { mine: false }; }
     if (sender?.tab?.id == null || sender.tab.id !== ended.tabId) return { mine: false };
     await chrome.storage.local.remove(ENDED_KEY);
@@ -884,13 +980,14 @@ Object.assign(messageHandlers, {
   // what it has, and the page says so itself. Only the recorded tab may ask.
   async RECORDING_LOST(_message, sender) {
     await rehydrated;
-    if (!state.isRecording || sender?.tab?.id == null || sender.tab.id !== state.tabId) return { ok: false };
+    if (!state.isRecording || state.starting || sender?.tab?.id == null || sender.tab.id !== state.tabId) return { ok: false };
     const { unsent, completed } = await finishFromWorker();
     await insertSender.idle();
     await resetRecordingState();
     const summary = await savedSummary();
     const text = endedText({ why: 'lost', saved: summary.steps, unsent, title: summary.title });
     await chrome.storage.local.set({ recordingNotice: { text, saved: unsent === 0 && completed, at: Date.now() } });
+    if (unsent === 0 && completed && summary.sessionId) await chrome.storage.local.set({ justSaved: { sessionId: summary.sessionId, inserted: false, opened: null, at: Date.now() } });
     return { ok: true, text, sessionId: summary.sessionId, saved: unsent === 0 && completed };
   },
   async GET_CAPTURED_HEADERS() { await rehydrated; return { ok: true, headersByHost: { ...(state.capturedHeaders || {}) } }; },
@@ -983,6 +1080,7 @@ Object.assign(messageHandlers, {
     const hosts = runHosts(data.actions || data.session?.actions || []);
     const agreed = new Set(Array.isArray(confirmedHosts) ? confirmedHosts.map(String) : []);
     if (hosts.some(h => !agreed.has(h))) return { needsConfirm: true, hosts };
+    await endCopyElement();
     const started = await browserRunner.start({ sessionId, environmentId, openResults, dashboardUrl: await resolveDashboardUrl(backendUrl), newWindow: !!browserRunNewWindow, allowedHosts: hosts, speed: normalizeSpeed(speed ?? browserRunSpeed) });
     syncCaptureListeners();
     return started;

@@ -1160,7 +1160,8 @@ export async function executeStep(action, ctx = {}) {
           if (tag === 'form') { submitForm(el); return; }
           realClick(el, action.click_point || null);
           if (NON_INTERACTIVE_TAGS.has(tag) && action.input_type === 'button') submitForm(el);
-          if (action.value && FILLABLE_INPUT_TYPES.has(action.input_type)) {
+          // A box nobody can type in (a date box that opens a calendar) was only clicked.
+          if (action.value && FILLABLE_INPUT_TYPES.has(action.input_type) && !el.readOnly) {
             fillElement(el, action.value);
             if (action.input_type === 'password') submitForm(el);
           }

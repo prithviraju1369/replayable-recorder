@@ -32,6 +32,9 @@ const unreachableText = (url) => (SELF_HOSTING
   : 'Could not reach Replayable. Check your connection and try again.');
 // The last project recorded into, so the launcher opens on it (falls back to the first).
 const PROJECT_KEY = 'popupProjectId';
+const RUN_SITES_KEY = 'browserRunSites';   // { who, hosts }: sites a browser run was agreed to (startBrowserRun)
+// Enough of the sign-in to tell two accounts apart, without keeping a second copy of it.
+const whoOf = (key) => (key ? String(key).slice(-12) : null);
 const RECENT_LIMIT = 5;
 const LIVE_STEPS = 4;
 
@@ -67,6 +70,17 @@ function Popup() {
   const [showNewProject, setShowNewProject] = useState(false); // inline project form in the switcher
   const [newProjectName, setNewProjectName] = useState('');
   const [creatingProject, setCreatingProject] = useState(false);
+  const [copyKeys, setCopyKeys] = useState('');            // the shortcut of "Copy an element", as this browser has it
+  useEffect(() => { try { chrome.commands?.getAll().then(all => setCopyKeys(all.find(c => c.name === 'copy-element')?.shortcut || '')).catch(() => {}); } catch { /* none */ } }, []);
+  // "Copy an element": the popup gives way to the page, where the person clicks it.
+  async function copyElement() {
+    try {
+      const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+      const r = await chrome.runtime.sendMessage({ type: 'COPY_ELEMENT_START', tabId: tab.id });
+      if (r?.error) { setError(r.error); return; }
+      window.close();
+    } catch (err) { setError(err?.message || 'Could not start copying on this page.'); }
+  }
   const [tabPage, setTabPage] = useState(null);            // the active tab: { ok, host, reason } (see recordablePage)
   const [favicon, setFavicon] = useState(null);            // the active tab's icon, when it has one
   const [notice, setNotice] = useState('');                // something that happened while the popup was closed (the recorded tab was closed)
@@ -253,7 +267,8 @@ function Popup() {
     // Left by the service worker when it had to end a recording on its own.
     try {
       const left = await StorageService.get('recordingNotice');
-      if (left?.text) { setNotice(left.text); await StorageService.remove('recordingNotice'); }
+      // Said for ten minutes: a note about a tab closed yesterday is not news today.
+      if (left?.text) { if (Date.now() - (Number(left.at) || 0) < 10 * 60 * 1000) setNotice(left.text); await StorageService.remove('recordingNotice'); }
     } catch {}
     // A sign-in started from an earlier popup may still be waiting on the browser tab, or
     // may have failed while this popup was closed.
@@ -485,13 +500,31 @@ function Popup() {
     return { queued: !!res.headers.get('X-QA-Queued-For') };
   }
 
+  // The sites this person agreed a test may act on in this browser. Kept with the sign-in
+  // it was given under: another account in the same browser is asked afresh.
+  async function agreedRunSites() {
+    try {
+      const kept = await StorageService.get(RUN_SITES_KEY);
+      const who = whoOf(await StorageService.getBackendApiKey().catch(() => null));
+      return kept && kept.who && kept.who === who && Array.isArray(kept.hosts) ? kept.hosts.map(String) : [];
+    } catch { return []; }
+  }
+
   // Replay a test inside this Chrome (the site sees the user's own cookies, extensions and
   // headers). Results land in the dashboard like any other run.
   async function startBrowserRun(sessionId) {
     let r = await chrome.runtime.sendMessage({ type: 'START_BROWSER_RUN', sessionId, openResults: true });
     if (r && r.needsConfirm) {
-      const ok = window.confirm(`Run this test in this browser?\n\nIt will open and act on:\n${r.hosts.map(h => '  • ' + h).join('\n')}\n\nThe test clicks and types as you, signed in as you on those sites, and sends screenshots of each step to Replayable.`);
-      if (!ok) return null;
+      // Asked once for each site, in this browser, for this sign-in: the same box before
+      // every run was read once and clicked away ever after (independent review,
+      // 2026-12-18). A test that acts on a site not agreed to yet asks again, naming all
+      // of its sites. (A run a dashboard page starts asks every time: content/index.js.)
+      const agreed = await agreedRunSites();
+      if (r.hosts.some(h => !agreed.includes(h))) {
+        const ok = window.confirm(`Run this test in this browser?\n\nIt will open and act on:\n${r.hosts.map(h => '  • ' + h).join('\n')}\n\nThe test clicks and types as you, signed in as you on those sites, and sends screenshots of each step to Replayable.\n\nYou are asked once for each site.`);
+        if (!ok) return null;
+        await StorageService.set(RUN_SITES_KEY, { who: whoOf(await StorageService.getBackendApiKey().catch(() => null)), hosts: [...new Set([...agreed, ...r.hosts])].slice(-200) }).catch(() => {});
+      }
       r = await chrome.runtime.sendMessage({ type: 'START_BROWSER_RUN', sessionId, openResults: true, confirmedHosts: r.hosts });
     }
     if (!r || r.error) throw new Error(r?.error || 'Could not start');
@@ -629,6 +662,7 @@ function Popup() {
       StorageService.set(PROJECT_KEY, project.id).catch(() => {});
       setSessionTitle(title);
       setSaveFailed(null); setLiveSteps(null); setLiveCount(null); setPaused(false);
+      setNotice('');   // what an earlier recording left to say is not said beside this one
       setStep('recording');
     } catch (err) {
       setError(err.message);
@@ -679,7 +713,7 @@ function Popup() {
       return;
     }
     setSaveFailed(null);
-    setOpenedOnStop(stopped.opened?.where || false);
+    setOpenedOnStop((stopped.opened?.beside ? 'beside' : stopped.opened?.where) || false);
     setSavedCount(liveCount ?? null);
     if (state?.title) setSessionTitle(state.title);
     setRunState(null);
@@ -695,7 +729,7 @@ function Popup() {
     if (r.unsent > 0 || r.completed === false) { setUnsaved({ unsent: r.unsent || 0 }); setError('Still not saved. Check your connection and that you are signed in, then try again.'); return; }
     const state = await StorageService.getSessionState();
     setUnsaved(null); setNotice('');
-    setOpenedOnStop(r.opened?.where || false);
+    setOpenedOnStop((r.opened?.beside ? 'beside' : r.opened?.where) || false);
     setSavedCount(null);
     if (state?.title) setSessionTitle(state.title);
     setRunState(null);
@@ -929,7 +963,7 @@ function Popup() {
   if (step === 'done') {
     // Where the saved test runs: the platform's answer, or this browser when the person asked.
     const plan = runPlan(route || null, { preferBrowser });
-    const opened = openedOnStop === 'desktop' ? 'Opened in the desktop app' : openedOnStop === 'tab' ? 'Opened on the dashboard' : null;
+    const opened = openedOnStop === 'desktop' ? 'Opened in the desktop app' : openedOnStop === 'beside' ? 'Open in the tab next to your site' : openedOnStop === 'tab' ? 'Opened on the dashboard' : null;
     // The number the dashboard shows: the saved test's own steps, once they are read.
     const shownSaved = doneSteps && doneSteps.length ? doneSteps.length : savedCount;
     return (
@@ -951,8 +985,12 @@ function Popup() {
           )}
           {(runState === 'started' || runState === 'queued') && <p className="result-text" role="status">{startedText(runWhere, { queued: runState === 'queued' })}</p>}
           {runState === 'browser' && <p className="result-text" role="status">Running in a new {runInNewWindow ? 'window' : 'tab'} of this browser. Results open in the dashboard when it finishes.</p>}
-          <button className="btn btn-primary btn-lg btn-block" onClick={runSaved} disabled={runState === 'starting'} title={plan.line || 'Replayable picks where it runs'} data-qa-run data-where={plan.where}>
-            {runState === 'starting' ? <><span className="spinner spinner-on-brand" aria-hidden="true" />Starting…</> : <><Glyph name="play" />{runState === 'started' || runState === 'queued' || runState === 'browser' ? 'Run test again' : 'Run test'}</>}
+          {/* The next thing most people do after a test is saved is record the next one: that is
+              the filled button, and running this one sits under it (owner, 2026-12-18). It
+              leads to the start screen, where the page to record is chosen. */}
+          <button type="button" className="btn btn-primary btn-lg btn-block" onClick={recordAnother} data-qa-record-new><Glyph name="record" />Record a new test</button>
+          <button className="btn btn-secondary btn-lg btn-block" onClick={runSaved} disabled={runState === 'starting'} title={plan.line || 'Replayable picks where it runs'} data-qa-run data-where={plan.where}>
+            {runState === 'starting' ? <><span className="spinner" aria-hidden="true" />Starting…</> : <><Glyph name="play" />{runState === 'started' || runState === 'queued' || runState === 'browser' ? 'Run test again' : 'Run test'}</>}
           </button>
           {/* Where it will run, said instead of asked (the platform's choice). */}
           <p className="run-where" data-qa-run-where={plan.where}>{route === undefined && !preferBrowser ? 'Checking where this can run…' : plan.line || 'Replayable picks where it runs: a computer of yours when one is free, otherwise the cloud.'}</p>
@@ -1011,7 +1049,6 @@ function Popup() {
         </nav>
         <nav className="list-card action-list" aria-label="More for this test">
           <ActionRow icon="external" label="Open the test" sub="Review and edit the steps on the dashboard" onClick={openSessionInDashboard} external />
-          <ActionRow icon="record" label="Record another test" sub="Back to the start" onClick={recordAnother} />
         </nav>
       </div>
     );
@@ -1092,6 +1129,7 @@ function Popup() {
 
       <nav className="list-card action-list" aria-label="More actions">
         <ActionRow icon="grid" label="Open dashboard" sub={selectedProject ? `${selectedProject.name}: tests and runs` : 'Projects, tests and runs'} onClick={() => openInDashboard(selectedProject ? `/projects/${selectedProject.id}/sessions` : '/projects')} external />
+        <ActionRow icon="copy" label="Copy an element" sub={`To paste it into a step in Replayable${copyKeys ? ` (${copyKeys})` : ''}`} onClick={copyElement} disabled={!!replay || busy || (tabPage && !tabPage.ok)} />
       </nav>
 
       {selectedProject && (

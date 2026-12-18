@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Fragment, createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { T, alpha, chrome, fontStack, fontFeatures, baseText, chromeBtn, chromeIconBtn, darkSurface, tabular, transition, radius, font } from '../../design/ui.js';
 import Icon from './Icons.jsx';
 import { stepsText } from '../../services/keptSteps.js';
@@ -9,6 +9,9 @@ import { CHECK_MENU, checkMenuFor } from './checkMenu.js';
 // (the entries and their order: checkMenu.js).
 export { CHECK_MENU };
 
+// Whether the toolbar rests low on the window: its buttons' tips then open above it.
+const LowContext = createContext(false);
+
 // One glyph per menu entry, so the list scans at a glance.
 const MENU_GLYPH = { thing: 'target', page: '▣', 'element-visible': 'target', 'element-has': 'search', accessible: 'accessibility', 'text-visible': 'T', 'url-contains': '/', network: 'network', figma: 'F', spacing: '↔', remember: '=', list: '≡', 'page-health': '♥', 'looks-same': '▣' };
 
@@ -17,8 +20,10 @@ export default function RecordingToolbar({
   activeCheckKind, isInspecting, isNetworkPanelOpen, figmaConnected,
   canUndo, saveState, canCopy, inserting,
   onPause, onResume, onStop, onUndo, onAddCheck, onExportReport, onOpenSession, onCopyLastStep,
-  onHandlePointerDown, onHandleDoubleClick, onOpenGuide, onOwnEscape, onCancelCheck,
+  onHandlePointerDown, onHandleDoubleClick, onOpenGuide, onOwnEscape, onCancelCheck, low = false,
 }) {
+  // Its tips open above it when it rests low on the window (its place since 1.0.37).
+  const tipAt = low ? { bottom: '34px' } : { top: '34px' };
   const [menuOpen, setMenuOpen] = useState(false);
   const menuRef = useRef(null);
   // The menu opens upward when the toolbar was dragged so low that the menu would fall off
@@ -57,6 +62,7 @@ export default function RecordingToolbar({
   const stateLabel = failed ? 'Not saved' : isPaused ? 'Paused' : inserting ? 'Adding steps' : 'Recording';
 
   return (
+    <LowContext.Provider value={low}>
     <div style={{
       ...baseText,
       display: 'flex', alignItems: 'center', gap: '2px',
@@ -80,7 +86,7 @@ export default function RecordingToolbar({
         <span aria-hidden="true" style={{ color: gripTip ? chrome.text : chrome.muted, display: 'flex', alignItems: 'center', justifyContent: 'center', width: '18px', height: '24px', borderRadius: radius.sm, background: gripTip ? chrome.hover : 'transparent' }}><Icon name="grip" size={14} /></span>
         {gripTip && !countTipOn && onHandlePointerDown && (
           <span role="tooltip" data-testid="grip-tip" style={{
-            ...baseText, position: 'absolute', top: '34px', left: '0', width: 'max-content', maxWidth: '240px', padding: '6px 8px', borderRadius: radius.sm,
+            ...baseText, position: 'absolute', ...tipAt, left: '0', width: 'max-content', maxWidth: '240px', padding: '6px 8px', borderRadius: radius.sm,
             background: T.neutral[800], color: T.neutral[100], border: `1px solid ${chrome.borderStrong}`,
             fontSize: font.size.xs, fontWeight: font.weight.medium, lineHeight: 1.4, whiteSpace: 'normal',
             boxShadow: `0 6px 16px -4px ${alpha(T.neutral[950], 0.6)}`, pointerEvents: 'none', zIndex: 2,
@@ -105,7 +111,7 @@ export default function RecordingToolbar({
         </span>
         {countTipOn && stepTip && (
           <span role="tooltip" data-testid="count-tip" style={{
-            ...baseText, position: 'absolute', top: '34px', left: '0', width: 'max-content', maxWidth: '260px', padding: '6px 8px', borderRadius: radius.sm,
+            ...baseText, position: 'absolute', ...tipAt, left: '0', width: 'max-content', maxWidth: '260px', padding: '6px 8px', borderRadius: radius.sm,
             background: T.neutral[800], color: T.neutral[100], border: `1px solid ${chrome.borderStrong}`,
             fontSize: font.size.xs, fontWeight: font.weight.medium, lineHeight: 1.4, whiteSpace: 'normal',
             boxShadow: `0 6px 16px -4px ${alpha(T.neutral[950], 0.6)}`, pointerEvents: 'none', zIndex: 2,
@@ -156,6 +162,7 @@ export default function RecordingToolbar({
           <div role="menu" ref={menuBoxRef} data-opens={menuUp ? 'up' : 'down'} onMouseLeave={() => setHinted(null)} style={{
             ...darkSurface({ r: radius.lg }),
             position: 'absolute', ...(menuUp ? { bottom: '34px' } : { top: '34px' }), right: 0, width: '280px', padding: '5px', zIndex: 1,
+            display: 'flex', flexDirection: 'column',
             animation: 'qa-pop-in 140ms cubic-bezier(0.2, 0, 0, 1)',
           }}>
             {/* One line an entry. What an entry is for is said in ONE place under the list,
@@ -186,8 +193,12 @@ export default function RecordingToolbar({
                 </Fragment>
               );
             })}
-            <div role="separator" style={{ height: '1px', background: chrome.border, margin: '4px 4px' }} />
-            <div data-testid="menu-hint" aria-live="polite" style={{ minHeight: '32px', padding: '3px 8px 4px', fontSize: font.size.xs, color: chrome.muted, lineHeight: 1.4 }}>
+            {/* Opened upward, the menu grows at its top: the explanation is then the first
+                line, so the entries stay under the pointer when it is longer or shorter
+                (below them, a three-line explanation pushed every entry up by a line and
+                the click landed on the neighbour: found 2026-12-18). */}
+            <div role="separator" style={{ height: '1px', background: chrome.border, margin: '4px 4px', flexShrink: 0, order: menuUp ? -1 : 0 }} />
+            <div data-testid="menu-hint" aria-live="polite" style={{ order: menuUp ? -2 : 0, minHeight: '32px', padding: '3px 8px 4px', fontSize: font.size.xs, color: chrome.muted, lineHeight: 1.4 }}>
               {(items.find(i => i.kind === hinted) || {}).hint || `Or hold ${isMac ? 'Option (⌥)' : 'Alt'} and click anything on the page to check it.`}
             </div>
             <div style={{ display: 'flex', alignItems: 'center', gap: '12px', padding: '2px 8px 5px', fontSize: font.size.xs }}>
@@ -212,6 +223,7 @@ export default function RecordingToolbar({
         {saveState === 'saving' ? 'Saving…' : failed ? 'Retry save' : 'Stop'}
       </button>
     </div>
+    </LowContext.Provider>
   );
 }
 
@@ -227,6 +239,7 @@ function Sep() {
 // A toolbar button with its own tooltip (the page's CSS cannot style a native one, and it
 // appears late). `label` is the accessible name and the tooltip text.
 function ToolBtn({ children, onClick, label, active, disabled, icon = false, tooltip = true, ...rest }) {
+  const low = useContext(LowContext);
   const [hover, setHover] = useState(false);
   const [tip, setTip] = useState(false);
   const timer = useRef(null);
@@ -249,7 +262,7 @@ function ToolBtn({ children, onClick, label, active, disabled, icon = false, too
         }}>{children}</button>
       {tooltip && tip && label && (
         <span role="tooltip" style={{
-          ...baseText, position: 'absolute', top: '34px', left: '50%', transform: 'translateX(-50%)',
+          ...baseText, position: 'absolute', ...(low ? { bottom: '34px' } : { top: '34px' }), left: '50%', transform: 'translateX(-50%)',
           width: 'max-content', maxWidth: '240px', padding: '6px 8px', borderRadius: radius.sm,
           background: T.neutral[800], color: T.neutral[100], border: `1px solid ${chrome.borderStrong}`,
           fontSize: font.size.xs, fontWeight: font.weight.medium, lineHeight: 1.4, whiteSpace: 'normal', textAlign: 'center',

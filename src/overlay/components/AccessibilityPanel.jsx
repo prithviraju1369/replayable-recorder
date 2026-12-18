@@ -152,7 +152,7 @@ function Problem({ p, accepted, onAccept, onHoverPlace, more = false }) {
 
 const panelStyle = {
   ...darkSurface({ r: radius.xl }),
-  position: 'fixed', right: '12px', top: '56px', maxHeight: 'calc(100vh - 68px)', width: '340px', maxWidth: 'calc(100vw - 24px)',
+  position: 'fixed', right: '12px', top: '56px', maxHeight: 'calc(100vh - 116px)', width: '340px', maxWidth: 'calc(100vw - 24px)',
   display: 'flex', flexDirection: 'column', overflow: 'hidden',
   zIndex: 2147483646, pointerEvents: 'auto', fontFamily: fontStack,
 };

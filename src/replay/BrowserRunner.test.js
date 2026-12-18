@@ -129,6 +129,8 @@ async function run(actions, { page = async () => ({ ok: true, selectorUsed: null
     remove: async (id) => { env.removed.push(id); },
     sendMessage: async (tabId, message) => {
       if (message.type === 'PING') { if (env.noContentScript) throw new Error('Could not establish connection. Receiving end does not exist.'); return { ok: true }; }
+      // The run's end as the page hears it, with how many step results the server had by then.
+      if (message.type === 'REPLAY_DONE') { if (env.pageDeafOnce) { env.pageDeafOnce = false; throw new Error('Could not establish connection. Receiving end does not exist.'); } (env.told ||= []).push({ stopped: !!message.stopped, failed: !!message.failed, failedStep: message.failedStep ?? null, total: message.total, resultsByThen: env.results.length }); return { ok: true }; }
       if (message.type !== 'REPLAY_STEP') return { ok: true };
       env.sent.push({ tabId, type: message.action.action_type, sequence: message.action.sequence, token: message.ctx.stepToken });
       return page(message, env);
@@ -368,6 +370,49 @@ test('Stop during a step: that step fails with the reason, the rest are reported
   assert.equal(env.outcome.failedStep, 2);
   assert.equal(env.outcome.error, 'You stopped the run');
   assert.equal(env.runner.isReplaying(), false);
+});
+
+// Owner, 2026-12-18: the bar said "Stopping the test…" for as long as it took to report every
+// step that was left, one request each. The page hears the end first.
+test('Stop: the page is told at once, before the steps that were left are reported, and only once', async () => {
+  seq = 0;
+  let release;
+  const env = await run([
+    step({ action_type: 'click', locator_value_1: '#a' }),
+    step({ action_type: 'click', locator_value_1: '#slow' }),
+    ...Array.from({ length: 30 }, (_, i) => step({ action_type: 'click', locator_value_1: `#later-${i}` })),
+  ], { page: async (m, e) => {
+    if (m.action.sequence !== 2) return { ok: true, selectorUsed: null };
+    setTimeout(() => e.runner.stop(), 10);
+    await new Promise(r => { release = r; });
+    return { ok: true, selectorUsed: null };
+  } });
+  release?.();
+  assert.equal(env.told.length, 1, 'the page is told the end once, not again when the run is closed');
+  assert.deepEqual({ ...env.told[0], resultsByThen: undefined }, { stopped: true, failed: true, failedStep: 2, total: 32, resultsByThen: undefined });
+  assert.equal(env.told[0].resultsByThen, 1, 'only the step that passed was reported by then');
+  assert.equal(env.results.length, 32, 'every step is still reported');
+  assert.deepEqual(env.results.map(r => r.sequence).sort((x, y) => x - y), Array.from({ length: 32 }, (_, i) => i + 1));
+  assert.equal(env.results.filter(r => r.status === 'skipped').length, 30);
+  assert.deepEqual(env.statuses, ['running', 'failed']);
+});
+
+test('Stop while the page cannot hear (it is loading): it is told again a moment later, still once', async () => {
+  seq = 0;
+  const env = await run([
+    step({ action_type: 'wait', value: '4000' }),
+    step({ action_type: 'click', locator_value_1: '#a' }),
+  ], { setup: (e) => { e.pageDeafOnce = true; setTimeout(() => e.runner.stop(), 30); } });
+  assert.equal(env.told.length, 1);
+  assert.equal(env.told[0].stopped, true);
+  assert.equal(env.results.length, 2);
+});
+
+test('a run that ends by itself tells the page once', async () => {
+  seq = 0;
+  const env = await run([step({ action_type: 'click', locator_value_1: '#a' })]);
+  assert.equal(env.told.length, 1);
+  assert.deepEqual({ stopped: env.told[0].stopped, failed: env.told[0].failed }, { stopped: false, failed: false });
 });
 
 test('Stop during a long wait ends the run without sitting the wait out', async () => {

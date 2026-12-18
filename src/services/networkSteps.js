@@ -17,6 +17,21 @@ import { ordinal } from './stepWords.js';
 
 export const STEP_LOG_DEPTH = 2000;
 
+// The running number of the last step of a recording, for a page that takes it over
+// (a page load, a move to another tab). The count kept with the test in storage is the
+// number of steps the SERVER has: it lags by the steps still waiting to be sent, and the
+// step that makes a page load is nearly always among those. A page that started from it
+// numbered its first step with a number an earlier step already had: a request of the new
+// page was then listed under that earlier step ("demo products" under "Click “Password”"
+// instead of "Click “Sign in”", found 2026-12-18) and the earlier step's words were
+// overwritten. The service worker is told every step at once (`workerCount`), and the
+// step log is written at once: the highest of the three is the number.
+export function resumeCount({ storedCount = 0, workerCount = 0, stepLog = {} } = {}) {
+  const logged = Object.keys(stepLog || {}).map(Number).filter(n => Number.isInteger(n) && n > 0);
+  const n = (v) => (Number.isFinite(Number(v)) && Number(v) > 0 ? Math.floor(Number(v)) : 0);
+  return Math.max(n(storedCount), n(workerCount), logged.length ? Math.max(...logged) : 0);
+}
+
 // The trigger step of an anchor: { step, label }. `label` is null when the log has no
 // entry for the step (a buffer from before the log existed, or a step older than the log
 // keeps); the panel then says "Step N".

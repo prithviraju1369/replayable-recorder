@@ -13,7 +13,7 @@ const HtmlWebpackPlugin = require('html-webpack-plugin');
 module.exports = {
   entry: {
     background: './src/background/serviceWorker.js',
-    content: './src/content/index.js',
+    content: './src/content/entry.js',
     popup: './src/popup/Popup.jsx',
     networkInterceptor: './src/recorder/networkInterceptor.js',
   },

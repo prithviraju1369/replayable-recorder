@@ -14,7 +14,7 @@ const core = (text) => { const a = text.indexOf('// ── shared core'), b = te
 const skip = !fs.existsSync(runner) && 'platform repo not checked out next to this one';
 
 test('whole-file mirrors are identical', { skip }, () => {
-  for (const name of ['urlPattern.js', 'placeholderFiles.js', 'pageStyles.js', 'turnedOff.js', 'otherSite.js']) {
+  for (const name of ['urlPattern.js', 'placeholderFiles.js', 'pageStyles.js', 'turnedOff.js', 'otherSite.js', 'selectorVariables.js']) {
     assert.equal(read(path.join(ext, 'replay', name)), read(path.join(runner, 'engine', name)), `${name} differs between extension src/replay and runner/src/engine`);
   }
 });

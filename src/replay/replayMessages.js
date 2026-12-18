@@ -18,7 +18,9 @@ export function replayPausedText({ index, total }) {
 export function replayDoneText({ failed = false, failedStep = null, error = null, stopped = false } = {}) {
   if (!failed) return 'Test passed. The results are in the dashboard.';
   const where = Number.isFinite(failedStep) && failedStep > 0 ? ` at step ${failedStep}` : '';
-  if (stopped) return `Test failed${where}: you stopped the run. The remaining steps were not run.`;
+  // The person pressed Stop: that is said as what they did, not as a failed test (the
+  // run is kept as failed on the dashboard, where the steps that were not run are listed).
+  if (stopped) return `You stopped the run${where}. The steps after it were not run.`;
   const why = error ? `: ${String(error).replace(/[.\s]+$/, '')}` : '';
   return `Test failed${where}${why}. The results are in the dashboard.`;
 }

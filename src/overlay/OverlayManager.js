@@ -33,7 +33,7 @@ const DEFAULT_STATE = {
   isMeasuring: false,
   // The check being added right now: { kind, added } or null (see CHECK_MENU in RecordingToolbar)
   activeCheck: null,
-  toolbarPosition: null,   // { x, y } once the user has dragged the toolbar; null = docked top-right
+  toolbarPosition: null,   // { x, y } once the user has dragged the toolbar; null = docked (bottom middle)
   isNetworkPanelOpen: false,
   actionCount: 0,
   stepCount: null,
@@ -86,10 +86,11 @@ export function renderOverlay(handlers, state) {
 
   root.render(
     <div style={{ pointerEvents: 'none' }}>
-      {/* Recording toolbar: docked top-right, draggable by its status area */}
+      {/* Recording toolbar: docked at the bottom, in the middle; draggable by its status area */}
       <DraggableDock position={s.toolbarPosition} onMoved={handlers.onToolbarMoved}>
-        {({ onHandlePointerDown, onHandleDoubleClick }) => (<>
+        {({ onHandlePointerDown, onHandleDoubleClick, low }) => (<>
         <RecordingToolbar
+          low={low}
           isPaused={s.isPaused}
           actionCount={s.actionCount}
           stepCount={s.stepCount}
