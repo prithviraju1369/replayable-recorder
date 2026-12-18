@@ -1,0 +1,14 @@
+axe-core 4.14.0 (https://github.com/dequelabs/axe-core), Mozilla Public License 2.0.
+Its licence is in axe-core-LICENSE.txt beside this file.
+
+axe.js in this folder is the library's own readable file (axe.js of the npm package
+"axe-core", not the minified axe.min.js) with one change:
+
+  In the bundled core-js module "object-create", the stand-in for Object.create in
+  browsers that do not have it (Internet Explorer 8) is taken out. That stand-in made a
+  new object without a prototype through an old Internet Explorer document object or through a
+  hidden iframe written with a script tag. Chrome has Object.create, so the stand-in
+  never ran in this extension. The module now exports Object.create itself.
+
+Nothing else is changed. The change is made at build time by scripts/axeForStore.cjs of
+the recorder's source, from the unchanged file of the npm package.

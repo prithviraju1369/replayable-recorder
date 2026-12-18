@@ -3694,19 +3694,24 @@ const overlayHandlers = {
         </div>`;
     }).join('');
 
-    const html = `<!DOCTYPE html><html><head><title>Design check report</title>
-      <style>body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;padding:32px;color:${T.neutral[900]}}
-      @media print{body{padding:16px}}</style></head><body>
+    // The report is built in the new window with DOM calls, not written into it as one text
+    // (document.write): nothing here writes markup into another document as a string of a
+    // whole page, which is also what a store reviewer looks for (see scripts/axeForStore.cjs).
+    const css = `body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;padding:32px;color:${T.neutral[900]}}
+      @media print{body{padding:16px}}`;
+    const body = `
       <h1 style="font-size:20px;margin-bottom:4px">Design check report</h1>
       <p style="font-size:12px;color:${T.neutral[500]};margin-bottom:24px">${escapeHtml(window.location.href)} — ${escapeHtml(new Date().toLocaleString())}</p>
       <p style="font-size:13px;margin-bottom:16px"><strong>${Object.keys(results).length}</strong> designs compared</p>
-      ${rows}
-    </body></html>`;
+      ${rows}`;
 
     const win = window.open('', '_blank');
     if (win) {
-      win.document.write(html);
-      win.document.close();
+      win.document.title = 'Design check report';
+      const style = win.document.createElement('style');
+      style.textContent = css;
+      win.document.head.appendChild(style);
+      win.document.body.innerHTML = body;
       setTimeout(() => win.print(), 500);
     }
   },

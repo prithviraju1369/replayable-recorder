@@ -9,6 +9,7 @@ const API_URL = strip(process.env.REPLAY_API_URL || 'http://localhost:5001');
 const DASHBOARD_URL = strip(process.env.REPLAY_DASHBOARD_URL || 'http://localhost:3000');
 const CopyWebpackPlugin = require('copy-webpack-plugin');
 const HtmlWebpackPlugin = require('html-webpack-plugin');
+const { readableAxe } = require('./scripts/axeForStore.cjs');
 
 module.exports = {
   entry: {
@@ -52,9 +53,13 @@ module.exports = {
         // Inter Variable (self-hosted, OFL): the popup's @font-face points at /fonts/…, and the
         // service worker hands the same file to the in-page overlay (GET_OVERLAY_FONT).
         { from: 'src/design/fonts', to: 'fonts' },
-        // axe-core (MPL-2.0, unmodified): injected into a tab only when an accessibility check
-        // scans it (service worker INJECT_AXE), so pages that are never scanned do not load it.
-        { from: 'node_modules/axe-core/axe.min.js', to: 'vendor/axe.min.js', info: { minimized: true } }, // shipped exactly as published, never re-minified
+        // axe-core (MPL-2.0): injected into a tab only when an accessibility check scans it
+        // (service worker INJECT_AXE), so pages that are never scanned do not load it. Shipped
+        // as the library's READABLE file with one part taken out (scripts/axeForStore.cjs says
+        // which and why: the Chrome Web Store refuses it), never minified
+        // (`minimized: true` keeps Terser away from it), with a note of the change beside it.
+        { from: 'node_modules/axe-core/axe.js', to: 'vendor/axe.js', transform: (content) => readableAxe(content.toString('utf8')), info: { minimized: true } },
+        { from: 'scripts/axe-core-CHANGES.txt', to: 'vendor/axe-core-CHANGES.txt' },
         { from: 'node_modules/axe-core/LICENSE', to: 'vendor/axe-core-LICENSE.txt' },
       ],
     }),

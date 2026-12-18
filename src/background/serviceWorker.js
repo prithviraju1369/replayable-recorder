@@ -1319,11 +1319,11 @@ Object.assign(messageHandlers, {
       if (message?.frames === true) {
         const has = await chrome.scripting.executeScript({ target: { tabId, allFrames: true }, func: () => typeof window.axe === 'object' && typeof window.axe.run === 'function' });
         const without = (has || []).filter(r => r && r.result !== true).map(r => r.frameId);
-        if (without.length) await chrome.scripting.executeScript({ target: { tabId, frameIds: without }, files: ['vendor/axe.min.js'] });
+        if (without.length) await chrome.scripting.executeScript({ target: { tabId, frameIds: without }, files: ['vendor/axe.js'] });
         await chrome.scripting.executeScript({ target: { tabId, allFrames: true }, func: () => { try { window.axe.configure({ allowedOrigins: ['<unsafe_all_origins>'] }); } catch { /* no axe in this frame */ } } });
         return { ok: true };
       }
-      await chrome.scripting.executeScript({ target: { tabId, frameIds: [sender.frameId || 0] }, files: ['vendor/axe.min.js'] });
+      await chrome.scripting.executeScript({ target: { tabId, frameIds: [sender.frameId || 0] }, files: ['vendor/axe.js'] });
       return { ok: true };
     } catch (err) {
       return { ok: false, error: String(err?.message || err) };

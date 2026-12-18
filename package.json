@@ -1,6 +1,6 @@
 {
   "name": "replayable-recorder",
-  "version": "1.0.38",
+  "version": "1.0.39",
   "license": "AGPL-3.0-only",
   "description": "Replayable Recorder: record a flow in Chrome, add checks, and save it as a Replayable test",
   "private": true,
@@ -8,7 +8,7 @@
     "dev": "webpack --watch --config webpack.dev.js",
     "build": "webpack --config webpack.prod.js",
     "clean": "rm -rf dist",
-    "package": "npm run build && bash scripts/package.sh",
+    "package": "npm run build && node scripts/check-package.mjs && bash scripts/package.sh",
     "test": "node --test src/**/*.test.js"
   },
   "dependencies": {

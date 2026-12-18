@@ -1,5 +1,5 @@
 // axe-core in this content script's world, loaded on first use: the service worker injects
-// the packaged copy (vendor/axe.min.js) into this frame. The scan context leaves out the
+// the packaged copy (vendor/axe.js) into this frame. The scan context leaves out the
 // extension's own overlay, so the recorder's toolbar and panels are never reported.
 export const EXTENSION_EXCLUDE = [['#qa-capture-overlay'], ['[data-qa-extension="true"]']];
 
