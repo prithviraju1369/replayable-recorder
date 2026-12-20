@@ -187,6 +187,31 @@ test('an undefined variable fails its step without sending it to the page; every
   assert.deepEqual(env.statuses, ['running', 'failed']);
 });
 
+test('a window that could not be made a phone\'s width: a design part not on the page after it is "not compared", not a failed step', async () => {
+  seq = 0;
+  const design = (name) => ({ kind: 'design', verdict: 'missing', design: { nodeName: name }, parts: [{ key: 'p1', label: 'the button “Menu”', found: false }] });
+  const actions = [
+    step({ action_type: 'browser', value: JSON.stringify({ do: 'windowSize', width: 390, height: 844 }) }),
+    step({ action_type: 'visual-check', visual_check_data: { figmaFileKey: 'F', figmaNodeId: '1:10', parts: [{ key: 'p1', elementSelector: '#menu' }] } }),
+    // A part that has become another element is a finding at any width.
+    step({ action_type: 'visual-check', visual_check_data: { figmaFileKey: 'F', figmaNodeId: '1:11', parts: [{ key: 'p1', elementSelector: '#card' }] } }),
+  ];
+  const env = await run(actions, { page: async (m) => (m.action.sequence === 2
+    ? { ok: false, selectorUsed: null, error: 'The button “Menu” was not found on the page, so it could not be compared with the design “Menu button”', visualComparison: design('Menu button') }
+    : { ok: false, selectorUsed: null, error: 'The card is a different element now', visualComparison: { ...design('Card'), parts: [{ key: 'p1', label: 'the card', found: false, reason: 'The card is a different element now' }] } }) });
+  assert.deepEqual(summary(env), ['1:warned', '2:warned', '3:failed']);
+  assert.match(env.results[0].errorMessage, /could not be made 390 × 844 in your own browser/);
+  const menu = env.results[1];
+  assert.equal(menu.visualComparison.verdict, 'not-compared');
+  assert.equal(menu.visualComparison.notCompared.code, 'window-size');
+  assert.match(menu.errorMessage, /^The window could not be made 390 × 844 in your own browser\. The button “Menu” was not found on the page.*so this design was not compared\. Run the test on a computer or in the cloud/);
+  assert.equal(env.results[2].errorMessage, 'The card is a different element now');
+  // With no window step before it, a missing part fails as it did.
+  seq = 0;
+  const plain = await run([actions[1]].map(a => ({ ...a, id: 'b1', sequence: 1 })), { page: async () => ({ ok: false, selectorUsed: null, error: 'The button “Menu” was not found on the page', visualComparison: design('Menu button') }) });
+  assert.deepEqual(summary(plain), ['1:failed']);
+});
+
 test('a page that navigates under an assertion: the step is sent again to the new page instead of failing', async () => {
   seq = 0; let calls = 0;
   const env = await run([step({ action_type: 'assert-text-visible', value: 'Welcome' })], { page: async () => (++calls < 3 ? closed() : { ok: true, selectorUsed: 'text=Welcome' }) });

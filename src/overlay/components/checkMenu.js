@@ -13,10 +13,10 @@ export const CHECK_MENU = [
   { kind: 'spacing', label: 'Spacing or padding', hint: 'Click two things: how far apart they are, or the space inside a box' },
 ];
 
-export const FIGMA_OFF_HINT = 'Not available: this project has no Figma file yet. Add one on the dashboard first.';
+export const FIGMA_OFF_HINT = 'Not available yet: this project has no Figma token. Any member can add one in the project’s settings on the dashboard, under “Design checks”.';
 
 // The menu as it is drawn for this project. An entry that cannot be used here (the Figma
-// check of a project with no Figma file) goes to the END, greyed (`off`) with its reason in
+// check of a project with no Figma token) goes to the END, greyed (`off`) with its reason in
 // place of its hint: a dead entry no longer sits above one that works (third review round,
 // 2026-12-07). The line that sets the tools apart stays above the first of them.
 export function checkMenuFor({ figmaConnected = false } = {}) {

@@ -4,12 +4,15 @@ import { isDashboardOrigin } from '../services/dashboardOrigin.js';
 import { bridgeReply, isSiteOrigin, signedInFor } from '../services/pageBridge.js';
 import { redactKnownValues } from '../recorder/bodyRedaction.js';
 import { noteSecret, redactEventSecrets } from '../recorder/secretSharing.js';
-import ElementInspector from '../inspector/ElementInspector.js';
+import PartPicker, { treeSelector } from '../inspector/PartPicker.js';
+import { sizeOf, sizeChanged } from '../recorder/windowSize.js';
 import SpacingMeasurer from '../inspector/SpacingMeasurer.js';
-import FigmaNodeBrowser from '../inspector/FigmaNodeBrowser.js';
-import { compareStyles, DEFAULT_GROUPS, normalizeGroups } from '../inspector/PropertyComparator.js';
+import { normalizeThings } from '../inspector/PropertyComparator.js';
+import { designReport, notComparedReport, partCompared, partMissing, choiceOf, propertyWords, sayValue } from '../replay/designReport.js';
+import { readElementStyles } from '../replay/pageStyles.js';
+import { extractStyles as extractFigmaStyles } from '../replay/figmaStyles.js';
 import FigmaService from '../services/FigmaService.js';
-import { buildVisualCheckAction, buildWaitAction, buildSpacingCheckAction, buildPaddingCheckAction, buildNetworkAssertionAction, buildNetworkNotCalledAction, buildElementHasAction, buildAccessibilityAction, buildTextAssertionAction, buildAssertionAction, buildUrlAssertionAction, buildPageAssertionAction, buildRememberAction, buildListAction, buildValuesAction, buildCompareAction, buildPageHealthAction, buildLooksSameAction, buildDialogAction, buildDownloadAction, visualCheckTarget, elementSummary, describeElement as labelForElement, checkLabel, SPACING_OVERLAP_MESSAGE } from '../recorder/ActionBuilder.js';
+import { buildDesignCheckAction, buildWindowSizeAction, buildWaitAction, buildSpacingCheckAction, buildPaddingCheckAction, buildNetworkAssertionAction, buildNetworkNotCalledAction, buildElementHasAction, buildAccessibilityAction, buildTextAssertionAction, buildAssertionAction, buildUrlAssertionAction, buildPageAssertionAction, buildRememberAction, buildListAction, buildValuesAction, buildCompareAction, buildPageHealthAction, buildLooksSameAction, buildDialogAction, buildDownloadAction, visualCheckTarget, elementSummary, describeElement as labelForElement, checkLabel, SPACING_OVERLAP_MESSAGE } from '../recorder/ActionBuilder.js';
 import { buildNavigationStep, buildHistorySteps, decideNavigationKind, loadNeedsStep } from '../recorder/navigationStep.js';
 import { makeOwnsKey } from '../recorder/ownKeys.js';
 import { watchHistoryMoves, watchLeaving, decideLoadedMove } from '../recorder/historyMoves.js';
@@ -30,6 +33,7 @@ import { noteOf, shownCount, countTip, keptCount, keptNotes, KEPT_LOG_DEPTH } fr
 import { checkSaid, plainStepWords } from '../services/stepWords.js';
 import { notSavingText, endedText, savedText, SAVED_NEXT } from '../services/saveMessages.js';
 import { STEP_LOG_DEPTH, resumeCount } from '../services/networkSteps.js';
+import { tellApart, nameAround } from '../recorder/partNames.js';
 import { elementLevels, shownLevels, factOptions, pageDateOrder, plainTitle, valueKindOf, starRating, itemAround, contextName, boxAround } from '../recorder/elementTree.js';
 import { generateSelectors, detectLocatorType } from '../selectors/SelectorGenerator.js';
 import { actedName } from '../recorder/elementTree.js';
@@ -53,12 +57,12 @@ function debug(...args) { if (DEBUG) console.log('[QA-CS]', ...args); }
 
 // --- Core state ---
 let recorder = null;
-let inspector = null;
+let partPicker = null;      // the page-side picker of a design round (inspector/PartPicker.js)
 let spacingMeasurer = null;
-let figmaNodeBrowser = null;
 let overlayMounted = false;
 let overlayContainer = null;
-let figmaConfig = null;
+let figmaConfig = null;     // { projectId } once the project has a Figma token
+let testCompareThings = null; // what the test's design checks compare, when the test chose (the session's design_compare)
 let currentProjectId = null;
 let actionCount = 0;
 let _beforeUnloadHandler = null;
@@ -98,27 +102,24 @@ let uiState = {
   networkHiddenCount: 0, // messages to other sites and background traffic the panel hides by default
   actionCount: 0,
   stepCount: 0,         // what the toolbar shows: the steps the saved test will have (services/keptSteps.js)
-  // Inspector panel
-  figmaNodes: [],          // Array of {id, name, type, visible}
-  mappedElements: {},      // {figmaNodeId: {selector, tagName, element}}
-  activeNodeId: null,      // Currently selected Figma node in accordion
-  comparisonResult: null,  // Property comparison result (active node)
-  comparisonResults: {},   // { figmaNodeId: comparisonResult } per-node results
+  // Design checks panel: what the pasted Figma link shows and what is ticked in it
+  // ({ link, loading, error, file, page, pages, rows, ticked: [id], names: { id: name }, opening: { id: true } }).
+  design: null,
+  // While the parts of the page are clicked for the ticked designs, one after the other:
+  // { index, total, name, count, nextName, saved } (see startDesignRound).
+  designRound: null,
+  // How the page compares NOW with the designs added on this page: { checkKey: { verdict, differences, lines } }.
+  designNow: {},
   // Design and spacing checks this recording holds, in the order they were added:
   // { checkKey, id, kind: 'visual'|'spacing', label, sequence, data }. id is null until
   // the backend has answered the save (see saveCheck).
   savedChecks: [],
   activeInspectorTab: 'figma',
-  // What a design check added from now on compares (PropertyComparator.PROPERTY_GROUPS);
-  // the panel's choice, kept across pages in chrome.storage.local `designCompareGroups`.
-  compareGroups: DEFAULT_GROUPS,
-  figmaBrowserState: null, // FigmaNodeBrowser.getState()
-  figmaConnected: false,   // Whether Figma URL + token is configured
+  figmaConnected: false,   // the project has a Figma token saved
   syncError: null,         // Sync error message to show in toolbar (stays until a save succeeds)
   syncReason: null,        // the same in a few words for the chip itself: "no connection", "the server is busy"
   syncAuthError: false,    // the backend refused the sign-in (401/403): the user has to sign in again
   networkCapReached: false, // True when SW buffer cap is hit
-  childImages: {},         // { figmaNodeId: imageUrl }
   canUndo: false,          // a step recorded on this page can be taken back (see undoLastStep)
   notice: null,            // one line under the toolbar: something the recording does not cover
   // Stop pressed: 'saving' while the last steps go out, 'failed' when they could not be
@@ -335,7 +336,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       undoLastStep().finally(() => sendResponse({ ok: true, canUndo: uiState.canUndo }));
       return true;
     case 'INSPECTOR_TOGGLE':
-      message.enabled ? activateVisualTesting() : deactivateVisualTesting();
+      message.enabled ? startCheck('figma') : closeDesignPanel();
       sendResponse({ ok: true });
       break;
     case 'SPACING_TOGGLE':
@@ -555,6 +556,29 @@ function recordStep(action, { undoable = true, element = null } = {}) {
   reportCount(action.actionType);
   return saved;
 }
+
+// ---- The window's size, when the person changes it ------------------------------------
+// A responsive page is another page at another width, and a phone design is compared at
+// the phone's size: the change is recorded as the step "Make the window W × H" (a `browser`
+// step), silently, once the size has stood still for a second. A run repeats it there.
+// Not a change of size: the height alone (a toolbar, the developer tools at the bottom),
+// and zooming (recorder/windowSize.js).
+let sizeKnown = null;
+let sizeTimer = null;
+function onWindowResize() {
+  clearTimeout(sizeTimer);
+  sizeTimer = setTimeout(() => {
+    const now = sizeOf(window);
+    const before = sizeKnown;
+    sizeKnown = now;
+    if (!recorder || !recorder.isActive || uiState.isPaused) return;
+    if (!sizeChanged(before, now) || now.width < 100 || now.height < 100) return;
+    recorder.flushPending();   // text typed before the change is its own step, before this one
+    recordStep(buildWindowSizeAction(now));
+    updateUI();
+  }, 1000);
+}
+if (window.top === window) { sizeKnown = sizeOf(window); window.addEventListener('resize', onWindowResize); }
 
 // ---- The step counter ---------------------------------------------------------------
 // `actionCount` numbers what the recorder queued (the network panel anchors on it). What a
@@ -804,7 +828,7 @@ async function undoLastStep() {
     const row = uiState.savedChecks.find(c => c.checkKey === checkKey);
     uiState.savedChecks = uiState.savedChecks.filter(c => c.checkKey !== checkKey);
     persistSavedChecks();
-    if (row?.kind === 'visual' && row.data?.figmaNodeId) unmapNode(row.data.figmaNodeId);
+    if (row?.kind === 'visual') forgetDesignNow(checkKey);
   }
   // A remembered value that was taken back is no longer put into what is typed next.
   if (action.actionType === 'remember') { try { forgetRemembered(JSON.parse(action.value || '{}').name); } catch { /* not a spec */ } }
@@ -976,7 +1000,7 @@ function frameLabel(chain) {
 async function handOffRecording() {
   if (!recorder) return;
   finishCheck();
-  deactivateVisualTesting();
+  endDesignRound(); closeDesignPanel();
   await flushFrames();
   recorder.flushPending();
   recorder.stop();
@@ -990,14 +1014,13 @@ async function handOffRecording() {
   uiState.isNetworkPanelOpen = false; uiState.notice = null;
   clearUndo();
   unmountOverlay();
-  figmaNodeBrowser = null;
 }
 
 // The recording ended without this page: everything of the recorder leaves the page.
 // Nothing is sent from here (whoever ended it has saved what there was).
 function takeDownRecorder() {
   try { finishCheck(); } catch { /* nothing open */ }
-  try { deactivateVisualTesting(); } catch { /* not inspecting */ }
+  try { endDesignRound(); closeDesignPanel(); } catch { /* not open */ }
   try { recorder?.stop(); } catch { /* already stopped */ }
   recorder = null;
   try { publishFrameState(); } catch { /* no frames */ }
@@ -1011,7 +1034,6 @@ function takeDownRecorder() {
   uiState.saveState = null; uiState.saveFailure = null; uiState.isPaused = false; uiState.insertInfo = null;
   clearUndo();
   unmountOverlay();
-  figmaNodeBrowser = null;
   actionCount = 0;
 }
 
@@ -1218,15 +1240,6 @@ async function startRecording(projectId, title, insert = null) {
     return { ok: false, error: unreachable ? 'Replayable could not be reached, so the test was not started. Check your connection and try again.' : String(err?.message || 'The test could not be started.') };
   }
 
-  // Init Figma node browser
-  figmaNodeBrowser = new FigmaNodeBrowser();
-  if (figmaConfig) {
-    figmaNodeBrowser.configure(backendUrl, apiKey, figmaConfig.projectId, figmaConfig.override, [], (state) => {
-      uiState.figmaBrowserState = state;
-      updateUI();
-    });
-  }
-
   { const sid = (await StorageService.getSessionState())?.sessionId || null; resetCopyLog(sid); resetStepLog(sid); resetRemembered(sid); resetKept(sid); }
   // Start event recorder
   recorder = createRecorder();
@@ -1244,10 +1257,11 @@ async function startRecording(projectId, title, insert = null) {
   return { ok: true };
 }
 
-// The project's Figma file, when the project has one AND a token stored with it on the
-// platform (`has_figma_token`; older servers do not say, and are taken at their word for
-// the file). The token itself never reaches the extension: every Figma call goes through
-// the backend's proxy, which uses the project's own.
+// Whether the project has a Figma token saved on the platform (`figma.configured`; a server
+// from before the token stood alone says `has_figma_token` and needs its one file too). The
+// token itself never reaches the extension: every Figma read goes through the platform,
+// which uses the project's own. WHICH file is not the project's business any more: it is
+// the link the person pastes when a design check is added.
 async function loadProjectFigma(projectId) {
   figmaConfig = null;
   uiState.figmaConnected = false;
@@ -1256,10 +1270,12 @@ async function loadProjectFigma(projectId) {
     const apiKey = await StorageService.getBackendApiKey();
     const res = await backendFetch(`${backendUrl}/api/projects/${projectId}`, { headers: { Authorization: `Bearer ${apiKey}` } });
     const data = await res.json();
-    if (data.ok && data.project.figma_file_key && data.project.has_figma_token !== false) {
-      figmaConfig = { projectId, fileKey: data.project.figma_file_key, override: null };
+    const p = data?.ok ? data.project : null;
+    const hasToken = !!p && (p.figma ? p.figma.configured === true || p.figma.tokenSaved === true : !!p.figma_file_key && p.has_figma_token !== false);
+    if (hasToken) {
+      figmaConfig = { projectId };
       uiState.figmaConnected = true;
-      await StorageService.setProjectConfig({ figmaFileKey: data.project.figma_file_key });
+      await StorageService.setProjectConfig({ figmaToken: true });
       return true;
     }
     await StorageService.remove('projectConfig');
@@ -1280,7 +1296,7 @@ function createRecorder() {
   r.onAssertSkipped = (reason) => showInfoToast(reason);
   // Escape that closes something of the recorder's (a card, a panel, the bar, the "+ Add
   // check" menu), and one pressed again right after it, is not a step (recorder/ownKeys.js).
-  r.ownsKey = makeOwnsKey(() => !!(uiState.activeCheck || uiState.isNetworkPanelOpen || uiState.isInspecting || uiState.elementHas || uiState.a11y || uiState.remember || uiState.list || uiState.pageHealth || uiState.looks || uiState.pageCard
+  r.ownsKey = makeOwnsKey(() => !!(uiState.activeCheck || uiState.designRound || uiState.isNetworkPanelOpen || uiState.isInspecting || uiState.elementHas || uiState.a11y || uiState.remember || uiState.list || uiState.pageHealth || uiState.looks || uiState.pageCard
     || overlayContainer?.querySelector?.('[role="menu"]')));
   r.onElementPicked = (el, kind) => (kind === 'thing' ? openThing(el) : kind === 'accessible' ? openA11y(el) : kind === 'remember' ? openRemember(el) : kind === 'list' ? openList(el) : kind === 'looks-same' ? pickedForLooks(el) : openElementHas(el));
   // Alt+click while recording: the same card, without the menu.
@@ -1318,7 +1334,7 @@ function stopRecording() {
 
 async function finishRecording() {
   finishCheck();
-  deactivateVisualTesting();
+  endDesignRound(); closeDesignPanel();
   if (recorder?.isActive) await flushFrames(); // text typed inside a frame just before Stop
   recorder?.flushPending(); // text typed just before Stop is still a step
   recorder?.pause();        // nothing new becomes a step while the last ones are saved
@@ -1365,11 +1381,12 @@ async function finishRecording() {
   unmountOverlay();
   recorder = null;
   publishFrameState();
-  figmaNodeBrowser = null;
+  endDesignRound();
   figmaConfig = null;
   actionCount = 0;
   uiState.figmaConnected = false;
   uiState.activeInspectorTab = 'figma';
+  uiState.design = null; uiState.designNow = {};
   await Promise.all([
     StorageService.remove('projectConfig'),
     StorageService.remove('savedChecks'),
@@ -1463,10 +1480,6 @@ function persistSavedChecks() {
   StorageService.setSavedChecks(uiState.savedChecks).catch(() => {});
 }
 
-function savedCheckForNode(figmaNodeId) {
-  return uiState.savedChecks.find(c => c.kind === 'visual' && c.data?.figmaNodeId === figmaNodeId) || null;
-}
-
 // Queue the action as a step and add its row to the list. The row shows "Saving…" until
 // the backend has answered with the step's id.
 function saveCheck(action, kind) {
@@ -1532,24 +1545,6 @@ async function deleteSavedCheck(checkKey) {
   }
 }
 
-// Re-pick: change what a saved design check compares, in place, so the recording never
-// holds two checks for one Figma node.
-async function updateSavedCheckData(checkKey, patch) {
-  const entry = uiState.savedChecks.find(c => c.checkKey === checkKey);
-  if (!entry) return;
-  const data = { ...entry.data, ...patch };
-  uiState.savedChecks = uiState.savedChecks.map(c => c.checkKey === checkKey ? { ...c, data, label: checkLabel(c.kind === 'visual' ? 'visual-check' : 'spacing-check', data) } : c);
-  persistSavedChecks();
-  updateUI();
-  try {
-    const id = await backendActionId(entry);
-    if (id) await actionRequest('PUT', id, { visual_check_data: data });
-  } catch (err) {
-    debug('Updating the check failed:', err);
-    showInfoToast("The new part could not be saved to the test. Change it on the test's page in the dashboard.");
-  }
-}
-
 // The session is the truth. After a page load, rebuild the list from the backend so checks
 // added on earlier pages show as saved with their ids. A row that is not on the server yet
 // and has no id is kept on the first pass (its batch may still be in flight) and dropped
@@ -1561,6 +1556,7 @@ async function reconcileSavedChecks(sessionId, { final = false } = {}) {
     const res = await backendFetch(`${backendUrl}/api/sessions/${sessionId}`, { headers: { Authorization: `Bearer ${apiKey}` } });
     const data = await res.json();
     if (!data?.ok) return;
+    testCompareThings = normalizeThings(data.session?.design_compare) || null;
     const fromServer = (data.actions || [])
       .filter(a => a.action_type === 'visual-check' || a.action_type === 'spacing-check')
       .map(a => ({
@@ -1587,241 +1583,214 @@ async function reconcileSavedChecks(sessionId, { final = false } = {}) {
   }
 }
 
-// Save (first pick) or update (re-pick) the design check for a Figma node.
-function saveVisualCheckForNode(figmaNodeId, element) {
-  const selector = inspector?.getTreeSelector(element) || '';
-  const node = uiState.figmaNodes.find(n => n.id === figmaNodeId);
-  const child = uiState.childMatches?.find(m => m.figmaId === figmaNodeId);
-  const figmaNodeName = (node?.name && node.name !== figmaNodeId) ? node.name : (child?.figmaName || figmaNodeId);
-  const summary = elementSummary(element);
-  const existing = savedCheckForNode(figmaNodeId);
-  if (existing) {
-    const elementLabel = seenPart(element) || labelForElement(summary);
-    // The re-picked element's chain and text replace the old ones along with the selector.
-    updateSavedCheckData(existing.checkKey, { elementSelector: selector, ...visualCheckTarget(element), elementLabel, figmaNodeName, label: `${figmaNodeName} → ${elementLabel}` });
-    showToast(`<div style="color: ${T.status.success.solid}; font-weight: 700;">✓ Design check updated</div>
-      <div style="color: ${T.neutral[400]}; font-size: 11px; margin-top: 2px;">${escapeHtml(`${capitalize(elementLabel)} is now compared with “${figmaNodeName}” in Figma`)}</div>`);
-    return existing;
-  }
-  const action = buildVisualCheckAction(figmaNodeId, selector, [], figmaConfig, { checkKey: newCheckKey(), figmaNodeName, element: summary, node: element, compareGroups: uiState.compareGroups });
-  namePartsPlainly(action, { first: element });
-  const entry = saveCheck(action, 'visual');
-  showCheckAdded(action, `Compared with “${figmaNodeName}” in Figma`);
-  return entry;
-}
-
-// Forget a node's mapping in the panel and the check behind it, if one was saved.
-function unmapNode(figmaNodeId) {
-  const mappings = { ...uiState.mappedElements };
-  delete mappings[figmaNodeId];
-  uiState.mappedElements = mappings;
-  const results = { ...uiState.comparisonResults };
-  delete results[figmaNodeId];
-  uiState.comparisonResults = results;
-  if (uiState.activeNodeId === figmaNodeId) uiState.comparisonResult = null;
-  uiState.childMatches = (uiState.childMatches || []).map(m => m.figmaId === figmaNodeId ? { ...m, matched: false, selector: undefined, tagName: undefined, textContent: undefined } : m);
-  const total = (uiState.childMatches || []).length;
-  const matched = (uiState.childMatches || []).filter(m => m.matched).length;
-  if (uiState.childMatches) uiState.childStats = { total, matched, unmatched: total - matched };
-  const check = savedCheckForNode(figmaNodeId);
-  if (check) deleteSavedCheck(check.checkKey);
-}
-
 // ============================================================
-// Visual Testing (Inspector Panel)
+// Design checks: paste a Figma link, tick the designs, click the parts of the page
 // ============================================================
+// The panel (overlay/components/InspectorPanel.jsx) shows what a pasted link holds and what
+// is ticked in it (`uiState.design`). "Check the N ticked" starts a ROUND: the panel steps
+// aside and, design after design, every click on the page takes a part (PartPicker); "Next"
+// saves ONE `visual-check` step for that design with all its parts. Nothing of the site
+// reacts to those clicks and none of them is a step.
 
-function activateVisualTesting() {
-  uiState.isInspecting = true;
-  // The choice of what to compare, as it was left on the last page.
-  try {
-    chrome.storage.local.get('designCompareGroups').then(({ designCompareGroups }) => {
-      const stored = normalizeGroups(designCompareGroups);
-      if (stored && uiState.isInspecting) { uiState.compareGroups = stored; updateUI(); }
-    }).catch(() => {});
-  } catch { /* extension reloaded */ }
-
-  // Create inspector — it stays dormant until user clicks "Select" on a node
-  inspector = new ElementInspector(
-    // onElementSelected — called when user confirms element pick
-    (element, styles) => {
-      if (uiState.activeCheck?.kind === 'figma-pick') { document.removeEventListener('keydown', onCheckEscape, true); uiState.activeCheck = null; recorder?.setSuppressed(false); }
-      // Check if this is a child node pick
-      if (inspector._pendingChildPick) {
-        const figmaId = inspector._pendingChildPick;
-        inspector._pendingChildPick = null;
-        handleChildElementPicked(figmaId, element);
-        return;
-      }
-
-      if (uiState.activeNodeId) {
-        const selector = inspector.getTreeSelector(element);
-
-        // Store the mapping
-        uiState.mappedElements = {
-          ...uiState.mappedElements,
-          [uiState.activeNodeId]: {
-            selector,
-            tagName: element.tagName.toLowerCase(),
-            element,
-          },
-        };
-
-        // The pick is the check: saved to the recording now (a re-pick updates it).
-        saveVisualCheckForNode(uiState.activeNodeId, element);
-        inspector.showMappedElements(Object.values(uiState.mappedElements).map(m => m.selector).filter(Boolean));
-
-        // Compare properties with Figma
-        if (figmaConfig) {
-          compareWithFigma(uiState.activeNodeId, element, styles);
-        }
-      }
-
-      updateUI();
-    },
-    // onElementHover — optional
-    () => {}
-  );
-  inspector.activate();
-
-  // Load Figma nodes if we have config
-  if (figmaConfig && figmaNodeBrowser) {
-    loadFigmaNodes();
-  }
-
-  updateUI();
-}
-
-function deactivateVisualTesting() {
-  if (uiState.activeCheck?.kind === 'figma-pick') finishCheck({ keepPanels: true });
-  uiState.isInspecting = false;
-  uiState.comparisonResult = null;
-  uiState.activeNodeId = null;
-  inspector?.deactivate();
-  inspector = null;
-  updateUI();
-}
-
-async function loadFigmaNodes() {
-  // If we have a Figma file configured, try to get the root node's children
-  // Nodes are added by pasting a frame link or node id; every element is picked by hand.
-}
-
-async function compareWithFigma(nodeId, element, webStyles) {
-  if (!figmaConfig) return;
-  try {
-    const backendUrl = await StorageService.getBackendUrl();
-    const apiKey = await StorageService.getBackendApiKey();
-    const node = await FigmaService.getNodeData(backendUrl, apiKey, figmaConfig.projectId, nodeId, figmaConfig.override);
-    const figmaStyles = FigmaService.extractStyles(node);
-    const styles = webStyles || inspector?.getElementStyles(element);
-    if (styles) {
-      const result = compareStyles(figmaStyles, styles, { groups: uiState.compareGroups });
-      uiState.comparisonResult = result;
-      uiState.comparisonResults = { ...uiState.comparisonResults, [nodeId]: result };
-      updateUI();
-    }
-  } catch (err) {
-    debug('Comparison failed:', err);
-  }
-}
-
-/** Run comparison for all mapped nodes (parent + children) */
-async function compareAllMappedNodes() {
-  if (!figmaConfig) return;
-  const mapped = uiState.mappedElements || {};
-  for (const [nodeId, mapping] of Object.entries(mapped)) {
-    if (mapping?.element) {
-      await compareWithFigma(nodeId, mapping.element);
-    }
-  }
-}
-
-// ============================================================
-// Auto-map children
-// ============================================================
-
-async function fetchNodeChildren(nodeId) {
-  if (!figmaConfig) return;
-
-  uiState.childMatches = null;
-  uiState.childStats = null;
-  uiState.childImages = {};
-  uiState.childLoading = true;
-  updateUI();
-
+async function figmaCall(fn) {
   const backendUrl = await StorageService.getBackendUrl();
   const apiKey = await StorageService.getBackendApiKey();
+  return fn(backendUrl, apiKey, figmaConfig?.projectId || currentProjectId);
+}
+// Why Figma could not be read, in the platform's own sentence; a connection that failed says so.
+// An answer without a code is the server itself (busy, restarting): not the person's connection.
+const figmaWhy = (err) => (err?.code ? err.message
+  : err?.status ? `Replayable could not read the designs just now${err.status === 429 ? ' (too many requests at once)' : ''}. Wait a moment and press “Show designs” again.`
+  : 'Replayable could not be reached, so the designs were not read. Check your connection and try again.');
 
-  try {
-    // Step 1: Fetch the frame's Figma children; each one is mapped by picking an element.
-    const { flat: contentNodes, hierarchy } = await FigmaService.fetchContentChildren(
-      backendUrl, apiKey, figmaConfig.projectId, nodeId, figmaConfig.override
-    );
-
-    // Build initial child entries (all unmatched)
-    const children = contentNodes.map(n => ({
-      figmaId: n.id, figmaName: n.name, figmaType: n.type,
-      figmaText: n.characters || '', hasImage: n.hasImage || false,
-      matched: false,
-    }));
-
-    uiState.childMatches = children;
-    uiState.childStats = { total: children.length, matched: 0, unmatched: children.length };
-    uiState.childLoading = false;
-    updateUI();
-
-    // Step 2: Batch-fetch preview images (async, update UI as they load)
-    if (contentNodes.length > 0) {
-      const nodeIds = contentNodes.map(n => n.id);
-      FigmaService.getNodeImages(backendUrl, apiKey, figmaConfig.projectId, nodeIds, figmaConfig.override)
-        .then(images => { uiState.childImages = { ...uiState.childImages, ...images }; updateUI(); })
-        .catch(() => {});
-    }
-
-  } catch (err) {
-    debug('Fetch children failed:', err);
-    uiState.childLoading = false;
-    uiState.childMatches = [];
-    uiState.childStats = { total: 0, matched: 0, unmatched: 0 };
-    updateUI();
+function openDesignPanel() {
+  uiState.isInspecting = true;
+  if (!uiState.design) {
+    uiState.design = { link: '', ticked: [], names: {}, opening: {} };
+    // The link of the last time, ready in the field: the next page of a site usually
+    // compares with the same file.
+    try {
+      chrome.storage.local.get('designLink').then(({ designLink }) => {
+        if (typeof designLink === 'string' && designLink && uiState.design && !uiState.design.link && !uiState.design.rows) { uiState.design = { ...uiState.design, link: designLink }; updateUI(); }
+      }).catch(() => {});
+    } catch { /* extension reloaded */ }
   }
+  updateUI();
 }
 
-/** Called when user manually picks an element for a child node */
-function handleChildElementPicked(figmaId, element) {
-  const selector = inspector?.getTreeSelector(element) || '';
-  const figmaName = uiState.childMatches?.find(m => m.figmaId === figmaId)?.figmaName || figmaId;
-  const figmaType = uiState.childMatches?.find(m => m.figmaId === figmaId)?.figmaType || 'UNKNOWN';
-
-  // Update the child match entry
-  uiState.childMatches = (uiState.childMatches || []).map(m =>
-    m.figmaId === figmaId ? {
-      ...m, matched: true, selector, tagName: element.tagName.toLowerCase(),
-      textContent: element.textContent?.trim().substring(0, 60) || '',
-    } : m
-  );
-
-  // Update stats
-  const matched = (uiState.childMatches || []).filter(m => m.matched).length;
-  const total = (uiState.childMatches || []).length;
-  uiState.childStats = { total, matched, unmatched: total - matched };
-
-  // Save mapping
-  uiState.mappedElements = {
-    ...uiState.mappedElements,
-    [figmaId]: { selector, tagName: element.tagName.toLowerCase(), element },
-  };
-
-  // The pick is the check: saved to the recording now (a re-pick updates it).
-  saveVisualCheckForNode(figmaId, element);
-
-  // Compare with Figma
-  if (figmaConfig) {
-    compareWithFigma(figmaId, element);
-  }
-
+function closeDesignPanel() {
+  uiState.isInspecting = false;
   updateUI();
+}
+
+// Read what a link shows. `page`: another page of the same file, chosen in the panel.
+async function loadDesigns(link, { page = null } = {}) {
+  const before = uiState.design || { ticked: [], names: {}, opening: {} };
+  uiState.design = { ...before, link, loading: true, error: null, ...(page ? {} : { rows: null, file: null, page: null, pages: [], ticked: [], names: {} }) };
+  updateUI();
+  try {
+    const found = await figmaCall((b, k, pid) => FigmaService.listDesigns(b, k, pid, page ? { file: before.file?.key, node: page } : { link }));
+    const pages = page ? (before.pages || []) : (found.pages || []);
+    const rows = found.designs || [];
+    uiState.design = {
+      ...uiState.design, loading: false, error: null, rows, pages,
+      file: found.file || before.file || null,
+      page: page ? (pages.find(p => p.id === page) || found.page || null) : (found.page || null),
+      // Nothing is ticked for the person: a link to a whole page frame is the usual link,
+      // and what they mean is mostly inside it.
+      ticked: page ? uiState.design.ticked : [],
+      names: page ? uiState.design.names : {},
+    };
+    if (!page) { try { chrome.storage.local.set({ designLink: link }).catch(() => {}); } catch { /* extension reloaded */ } }
+  } catch (err) {
+    debug('Reading the designs failed:', err);
+    uiState.design = { ...uiState.design, loading: false, error: figmaWhy(err) };
+    // The token was removed meanwhile: the panel says where to add one.
+    if (err?.code === 'FIGMA_NOT_CONFIGURED') { uiState.figmaConnected = false; figmaConfig = null; }
+  }
+  updateUI();
+}
+
+// What is inside a design the list cut short: asked for when its row is opened.
+async function openDesignRow(row) {
+  const d = uiState.design;
+  if (!d?.file?.key || !row?.id || d.opening?.[row.id]) return;
+  uiState.design = { ...d, opening: { ...d.opening, [row.id]: true } };
+  updateUI();
+  let kids = [];
+  try {
+    const found = await figmaCall((b, k, pid) => FigmaService.listDesigns(b, k, pid, { file: d.file.key, node: row.id }));
+    kids = found.designs?.[0]?.id === row.id ? (found.designs[0].children || []) : (found.designs || []);
+  } catch (err) { debug('Reading inside a design failed:', err); }
+  const put = (rows) => rows.map(r => (r.id === row.id ? { ...r, children: kids, more: false } : r.children ? { ...r, children: put(r.children) } : r));
+  const now = uiState.design;
+  if (!now) return;
+  const opening = { ...now.opening }; delete opening[row.id];
+  uiState.design = { ...now, rows: put(now.rows || []), opening };
+  updateUI();
+}
+
+function tickDesign(row) {
+  const d = uiState.design;
+  if (!d || !row?.id) return;
+  const on = d.ticked.includes(row.id);
+  uiState.design = { ...d, ticked: on ? d.ticked.filter(id => id !== row.id) : [...d.ticked, row.id], names: { ...d.names, [row.id]: row.name } };
+  updateUI();
+}
+
+// The round. `designRound` holds the queue; `uiState.designRound` what the bar shows.
+let designRound = null;   // { file: { key, name }, queue: [{ id, name }], index, saved: [{ checkKey, design, elements }] }
+function showDesignRound() {
+  const r = designRound;
+  uiState.designRound = r ? { index: r.index, total: r.queue.length, name: r.queue[r.index].name, count: partPicker?.elements.length || 0, canWiden: !!partPicker?.canWiden(), nextName: r.queue[r.index + 1]?.name || null, saved: r.saved.length } : null;
+  updateUI();
+}
+
+function startDesignRound() {
+  const d = uiState.design;
+  if (!d?.file?.key || !d.ticked.length) return;
+  finishCheck({ keepPanels: true });
+  if (uiState.isNetworkPanelOpen) toggleNetworkPanel(false);
+  // In the order of the list, not of the ticks: the person reads the list top to bottom.
+  const order = [];
+  (function walk(rows) { for (const r of rows || []) { if (d.ticked.includes(r.id)) order.push({ id: r.id, name: r.name }); walk(r.children); } })(d.rows);
+  for (const id of d.ticked) if (!order.some(o => o.id === id)) order.push({ id, name: d.names[id] || id });
+  designRound = { file: d.file, queue: order, index: 0, saved: [] };
+  uiState.isInspecting = false;          // the panel steps aside: the page is what is clicked now
+  recorder?.setSuppressed(true);         // these clicks choose parts, they are not steps
+  partPicker = new PartPicker({ onChange: () => showDesignRound() });
+  partPicker.start();
+  document.addEventListener('keydown', onDesignRoundKey, true);
+  publishFrameState();
+  showDesignRound();
+}
+
+function onDesignRoundKey(e) {
+  if (e.key !== 'Escape') return;
+  e.stopPropagation(); e.preventDefault();
+  endDesignRound();
+}
+
+// "Next" / "Done": the design in hand becomes one step with the parts chosen.
+function nextDesign({ skip = false } = {}) {
+  const r = designRound;
+  if (!r) return;
+  const design = r.queue[r.index];
+  const elements = skip ? [] : [...(partPicker?.elements || [])];
+  if (!skip && !elements.length) return;
+  if (elements.length) {
+    const checkKey = newCheckKey();
+    // Like parts (the button of every card) are told apart by what they sit in.
+    const names = tellApart(
+      elements.map(el => seenPart(el) || labelForElement(elementSummary(el))),
+      elements.map(el => { try { return contextName(el) || nameAround(el); } catch { return ''; } }),
+    );
+    const action = buildDesignCheckAction(
+      { fileKey: r.file.key, fileName: r.file.name, nodeId: design.id, nodeName: design.name },
+      elements.map((el, i) => ({ node: el, selector: treeSelector(el), label: names[i] })),
+      { checkKey },
+    );
+    saveCheck(action, 'visual');
+    showCheckAdded();
+    r.saved.push({ checkKey, data: action.visualCheckData, elements });
+  }
+  if (r.index + 1 >= r.queue.length) { endDesignRound(); return; }
+  r.index += 1;
+  partPicker?.clear();
+  showDesignRound();
+}
+
+// The round is over (Done, "Skip the rest", Escape, Stop): back to recording. What was saved
+// stays saved; the designs that were added are compared with the page as it is now, for
+// the Checks tab.
+function endDesignRound() {
+  const r = designRound;
+  if (!r) return;
+  designRound = null;
+  document.removeEventListener('keydown', onDesignRoundKey, true);
+  partPicker?.stop(); partPicker = null;
+  recorder?.setSuppressed(false);
+  uiState.designRound = null;
+  // The ticks are used up: the next link, or the next ticks, start clean.
+  if (uiState.design) uiState.design = { ...uiState.design, ticked: [], names: {} };
+  publishFrameState();
+  updateUI();
+  if (r.saved.length) compareDesignsNow(r.file.key, r.saved);
+}
+
+// How the page compares with the designs just added, with the report code a run uses
+// (replay/designReport.js) and the things the test ticked (the standard set for a new
+// test). One read of Figma for all of them. Words only; the run's report is the verdict.
+async function compareDesignsNow(fileKey, saved) {
+  for (const s of saved) uiState.designNow = { ...uiState.designNow, [s.checkKey]: { loading: true } };
+  updateUI();
+  let nodes = null, why = null;
+  try { nodes = await figmaCall((b, k, pid) => FigmaService.getNodes(b, k, pid, fileKey, saved.map(s => s.data.figmaNodeId))); }
+  catch (err) { why = figmaWhy(err); }
+  for (const s of saved) {
+    const vcd = testCompareThings ? { ...s.data, compareThings: testCompareThings, compareChoice: 'test' } : s.data;
+    const picked = choiceOf(vcd);
+    const parts = (s.data.parts || []).map((p, i) => ({ key: p.key, label: p.elementLabel || null, selectors: [p.elementSelector], el: s.elements[i] }));
+    let report;
+    const node = nodes ? nodes[s.data.figmaNodeId] : null;
+    if (!node) report = notComparedReport(vcd, fileKey, picked, parts, 'unreachable', why || 'This design is not in the Figma file any more.');
+    else {
+      const figmaStyles = extractFigmaStyles(node);
+      report = designReport(vcd, fileKey, picked, parts.map((p, i) => {
+        const styles = p.el && p.el.isConnected ? readElementStyles(p.el) : null;
+        return styles ? partCompared(p, i, parts.length, figmaStyles, styles, picked.things) : partMissing(p);
+      }));
+    }
+    const lines = report.verdict === 'not-compared' ? [report.notCompared.message]
+      : report.parts.flatMap(p => (p.rows || []).filter(row => !row.match).map(row => `${capitalize(propertyWords(row.property))} is ${sayValue(row.actual)} on the page and ${sayValue(row.expected)} in Figma${report.parts.length > 1 && p.label ? ` (${p.label})` : ''}`));
+    uiState.designNow = { ...uiState.designNow, [s.checkKey]: { verdict: report.verdict, differences: report.differences, lines } };
+  }
+  updateUI();
+}
+function forgetDesignNow(checkKey) {
+  if (!uiState.designNow[checkKey]) return;
+  const now = { ...uiState.designNow }; delete now[checkKey];
+  uiState.designNow = now;
 }
 
 // ============================================================
@@ -2171,22 +2140,23 @@ function onCheckEscape(e) {
 
 function startCheck(kind) {
   clearNotice();   // a line of information never sits on top of the next instruction
+  endDesignRound();
   finishCheck({ keepPanels: true });
   pageCardKeep = null;
   if (kind === 'network') { toggleNetworkPanel(true); return; }
   if (uiState.isNetworkPanelOpen) toggleNetworkPanel(false);   // one thing of the recorder's on the page at a time
   if (kind === 'figma') {
-    // No Figma file on this project: said in one line, with where to add it. The panel
-    // that used to open had nothing a person could do in it.
-    if (!uiState.figmaConnected && !figmaConfig) { showNotice('This project has no Figma file yet, so there is nothing to compare with. Add one on the dashboard (the project’s settings, “Figma”), then continue here: the design check is offered from your next recording.'); updateUI(); return; }
-    if (!uiState.isInspecting) activateVisualTesting();
+    // No Figma token on this project: said in one line, with where to add it. A panel
+    // with nothing a person could do in it is not opened.
+    if (!uiState.figmaConnected && !figmaConfig) { showNotice('This project has no Figma token yet, so there is nothing to compare with. Any member can add one in the project’s settings on the dashboard, under “Design checks”; then choose this again.', { lasts: NOTICE_LASTS_MS }); return; }
+    openDesignPanel();
     return;
   }
   if (kind === 'spacing') { activateSpacingMeasurer(); }
   else if (CLICK_CHECK_KINDS.has(kind)) { setAssertKind(kind); setAssertMode(true); }
   else if (kind === 'page-health') { openPageHealth(); }
   else if (kind === 'page') { openPageCard(); }
-  else if (kind !== 'url-contains' && kind !== 'figma-pick') return;
+  else if (kind !== 'url-contains') return;
   uiState.cardMode = kind === 'thing';
   uiState.activeCheck = { kind, added: 0 };
   checkStartedOn = location.href;
@@ -2225,7 +2195,6 @@ function finishCheck({ keepPanels = false } = {}) {
   uiState.cardItem = null;
   uiState.cardAvoid = [];
   if (uiState.isMeasuring) deactivateSpacingMeasurer();
-  if (prev?.kind === 'figma-pick') { if (inspector?.isPickMode) { inspector._pendingChildPick = null; inspector.exitPickMode(); } recorder?.setSuppressed(false); }
   uiState.activeCheck = null;
   // A full panel that was opened from "The whole page" (its "options") goes back to that
   // card, with what was ticked there still ticked: before, those ticks were lost.
@@ -2255,19 +2224,6 @@ function pageCardDone(keep) {
 
 function noteCheckAdded() {
   if (uiState.activeCheck) uiState.activeCheck = { ...uiState.activeCheck, added: (uiState.activeCheck.added || 0) + 1 };
-}
-
-// The inspector's pick mode is a check too: show the instruction while it is active.
-function beginFigmaPick(nodeId, childId = null) {
-  if (!inspector) return;
-  finishCheck({ keepPanels: true });
-  uiState.activeNodeId = nodeId;
-  inspector._pendingChildPick = childId;
-  inspector.enterPickMode();
-  recorder?.setSuppressed(true);
-  uiState.activeCheck = { kind: 'figma-pick', added: 0 };
-  document.addEventListener('keydown', onCheckEscape, true);
-  updateUI();
 }
 
 // Crosshair + hover outline while asserting. Green for "should be visible" kinds,
@@ -3629,92 +3585,23 @@ const overlayHandlers = {
     updateUI();
   },
 
-  // The panel's "New checks compare" chips. The scores shown follow the choice at once;
-  // checks already saved keep what they were saved with (change those on the dashboard).
-  onSetCompareGroups: (groups) => {
-    const chosen = normalizeGroups(groups);
-    if (!chosen) return;   // a check compares at least one group
-    uiState.compareGroups = chosen;
-    try { chrome.storage.local.set({ designCompareGroups: chosen }).catch(() => {}); } catch { /* extension reloaded */ }
-    updateUI();
-    compareAllMappedNodes();
-  },
-
-  // × on a row of the Checks tab. A design check also unmaps its node in the Figma tab.
+  // × on a row of the Checks tab: the step goes with it.
   onDeleteSavedCheck: (checkKey) => {
-    const entry = uiState.savedChecks.find(c => c.checkKey === checkKey);
-    if (!entry) return;
-    if (entry.kind === 'visual' && entry.data?.figmaNodeId) unmapNode(entry.data.figmaNodeId);
-    else deleteSavedCheck(checkKey);
+    forgetDesignNow(checkKey);
+    deleteSavedCheck(checkKey);
   },
 
-  onExportReport: () => {
-    const results = uiState.comparisonResults || {};
-    const matches = uiState.childMatches || [];
-    const nodes = uiState.figmaNodes || [];
-    if (Object.keys(results).length === 0) return;
-
-    const rows = Object.entries(results).map(([nodeId, comp]) => {
-      const node = nodes.find(n => n.id === nodeId) || matches.find(m => m.figmaId === nodeId);
-      const name = node?.name || node?.figmaName || nodeId;
-      const type = node?.type || node?.figmaType || '';
-      const score = comp.matchScore ?? 0;
-      const scoreColor = score >= 90 ? T.status.success.solid : score >= 70 ? T.status.warning.solid : T.status.danger.solid;
-
-      let propsHtml = '';
-      if (comp.results && comp.results.length > 0) {
-        propsHtml = comp.results.map(r =>
-          `<tr style="border-bottom:1px solid ${T.neutral[200]};${r.match ? '' : `background:${T.status.danger.bg}`}">
-            <td style="padding:4px 8px;font-size:11px;font-weight:600">${escapeHtml(r.property)}</td>
-            <td style="padding:4px 8px;font-size:11px;font-family:monospace">${escapeHtml(r.figmaFormatted || r.figma || '-')}</td>
-            <td style="padding:4px 8px;font-size:11px;font-family:monospace">${escapeHtml(r.webFormatted || r.web || '-')}</td>
-            <td style="padding:4px 8px;font-size:11px;text-align:center;color:${r.match ? T.status.success.solid : T.status.danger.solid};font-weight:700">${r.match ? '✓' : '✗'}</td>
-          </tr>`
-        ).join('');
-      }
-
-      return `
-        <div style="border:1px solid ${T.neutral[200]};border-radius:8px;margin-bottom:16px;overflow:hidden;page-break-inside:avoid">
-          <div style="background:${T.neutral[50]};padding:10px 16px;display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid ${T.neutral[200]}">
-            <div>
-              <div style="font-size:13px;font-weight:700;color:${T.neutral[900]}">${escapeHtml(name)}</div>
-              <div style="font-size:10px;color:${T.neutral[500]}">${escapeHtml(type)} · ${escapeHtml(nodeId)}</div>
-            </div>
-            <div style="font-size:18px;font-weight:800;color:${scoreColor}">${score}%</div>
-          </div>
-          ${propsHtml ? `<table style="width:100%;border-collapse:collapse">
-            <thead><tr style="border-bottom:2px solid ${T.neutral[200]}">
-              <th style="padding:6px 8px;font-size:10px;text-align:left;color:${T.neutral[500]}">Property</th>
-              <th style="padding:6px 8px;font-size:10px;text-align:left;color:${T.brand[600]}">Figma</th>
-              <th style="padding:6px 8px;font-size:10px;text-align:left;color:${T.brand[600]}">Actual</th>
-              <th style="padding:6px 8px;font-size:10px;text-align:center;color:${T.neutral[500]}">Match</th>
-            </tr></thead>
-            <tbody>${propsHtml}</tbody>
-          </table>` : '<div style="padding:16px;text-align:center;color:${T.neutral[500]};font-size:12px">No property data</div>'}
-        </div>`;
-    }).join('');
-
-    // The report is built in the new window with DOM calls, not written into it as one text
-    // (document.write): nothing here writes markup into another document as a string of a
-    // whole page, which is also what a store reviewer looks for (see scripts/axeForStore.cjs).
-    const css = `body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;padding:32px;color:${T.neutral[900]}}
-      @media print{body{padding:16px}}`;
-    const body = `
-      <h1 style="font-size:20px;margin-bottom:4px">Design check report</h1>
-      <p style="font-size:12px;color:${T.neutral[500]};margin-bottom:24px">${escapeHtml(window.location.href)} — ${escapeHtml(new Date().toLocaleString())}</p>
-      <p style="font-size:13px;margin-bottom:16px"><strong>${Object.keys(results).length}</strong> designs compared</p>
-      ${rows}`;
-
-    const win = window.open('', '_blank');
-    if (win) {
-      win.document.title = 'Design check report';
-      const style = win.document.createElement('style');
-      style.textContent = css;
-      win.document.head.appendChild(style);
-      win.document.body.innerHTML = body;
-      setTimeout(() => win.print(), 500);
-    }
-  },
+  // The design checks panel and the round it starts.
+  onDesignLink: (link) => { loadDesigns(link); },
+  onDesignPage: (pageId) => { if (uiState.design?.link) loadDesigns(uiState.design.link, { page: pageId }); },
+  onDesignTick: (row) => { tickDesign(row); },
+  onDesignOpenRow: (row) => { openDesignRow(row); },
+  onDesignStart: () => { startDesignRound(); },
+  onDesignNext: () => { nextDesign(); },
+  onDesignSkip: () => { nextDesign({ skip: true }); },
+  onDesignWider: () => { if (partPicker?.widenLast()) showDesignRound(); },
+  onDesignWiderPreview: (on) => { partPicker?.previewWider(on); },
+  onDesignCancel: () => { endDesignRound(); },
 
   // Stop and "Retry save" are the same request: the service worker asks this page to
   // save and close the test (RECORDER_STOP → stopRecording) and only ends the recording
@@ -3738,7 +3625,7 @@ const overlayHandlers = {
   // "+ Add check" pressed while a card is open: that check ends first, so the menu never lies on a card.
   onCancelCheck: () => { if (uiState.activeCheck) finishCheck(); },
   onToggleVisualTesting: (enabled) => {
-    enabled ? activateVisualTesting() : deactivateVisualTesting();
+    enabled ? startCheck('figma') : closeDesignPanel();
   },
   onToggleSpacing: (enabled) => {
     enabled ? activateSpacingMeasurer() : deactivateSpacingMeasurer();
@@ -3838,143 +3725,19 @@ const overlayHandlers = {
     clearNetworkLog(mode);
   },
   onCloseInspector: () => {
-    deactivateVisualTesting();
+    closeDesignPanel();
   },
 
-  // The inspector's "no Figma on this project" state: the file and its token are added
-  // on the dashboard (never typed into the page under test), then looked up again here.
+  // The panel's "no Figma token on this project" state: the token is saved on the
+  // dashboard (never typed into the page under test), then looked up again here.
   onOpenProjectSettings: () => {
-    openOnDashboard({ type: 'OPEN_DASHBOARD_PATH', path: '/projects' }, 'The dashboard');
+    // Straight to this project's settings, opened at "Design checks" (the dashboard's
+    // `/projects?settings=<id>`): "the project's settings" alone left a person searching.
+    openOnDashboard({ type: 'OPEN_DASHBOARD_PATH', path: currentProjectId ? `/projects?settings=${encodeURIComponent(currentProjectId)}` : '/projects' }, 'The project’s settings');
   },
   onRecheckFigma: async () => {
     const connected = await loadProjectFigma(currentProjectId);
-    if (connected) {
-      const backendUrl = await StorageService.getBackendUrl();
-      const apiKey = await StorageService.getBackendApiKey();
-      figmaNodeBrowser?.configure(backendUrl, apiKey, figmaConfig.projectId, null, [], (state) => {
-        uiState.figmaBrowserState = state;
-        updateUI();
-      });
-    } else {
-      showInfoToast('This project still has no Figma file and access token. Add them in the project\'s settings in the dashboard.', { duration: 6000 });
-    }
-    updateUI();
-  },
-
-  // Inspector panel handlers
-  onSelectNode: async (nodeId) => {
-    uiState.activeNodeId = nodeId;
-    figmaNodeBrowser?.addNode(nodeId);
-
-    // If this node doesn't exist in figmaNodes yet, add it
-    const isNew = !uiState.figmaNodes.find(n => n.id === nodeId);
-    if (isNew) {
-      uiState.figmaNodes = [...uiState.figmaNodes, { id: nodeId, name: nodeId, type: 'UNKNOWN', visible: true }];
-
-      // Fetch real node info
-      if (figmaConfig) {
-        const backendUrl = await StorageService.getBackendUrl();
-        const apiKey = await StorageService.getBackendApiKey();
-        FigmaService.getNodeData(backendUrl, apiKey, figmaConfig.projectId, nodeId, figmaConfig.override)
-          .then(node => {
-            uiState.figmaNodes = uiState.figmaNodes.map(n =>
-              n.id === nodeId ? { id: node.id, name: node.name, type: node.type, visible: node.visible !== false } : n
-            );
-            // A check saved before the name arrived was labelled with the raw id; fix it.
-            const saved = savedCheckForNode(nodeId);
-            if (saved && node.name && saved.data?.figmaNodeName === nodeId) {
-              updateSavedCheckData(saved.checkKey, { figmaNodeName: node.name, label: `${node.name} → ${saved.data.elementLabel || saved.data.elementSelector}` });
-            }
-            updateUI();
-          })
-          .catch(() => {});
-      }
-
-      // Fetch children, load images, and optionally AI-map
-      if (figmaConfig) {
-        fetchNodeChildren(nodeId);
-      }
-    }
-
-    // If already mapped, show comparison
-    const mapping = uiState.mappedElements[nodeId];
-    if (mapping?.element) {
-      compareWithFigma(nodeId, mapping.element);
-    } else {
-      uiState.comparisonResult = null;
-      // A node that was just added needs a page element: go straight to picking it.
-      if (isNew && inspector) { beginFigmaPick(nodeId); return; }
-    }
-
-    updateUI();
-  },
-
-  onChildStartPick: (figmaId) => {
-    // Enter pick mode targeting this specific child node
-    beginFigmaPick(figmaId, figmaId);
-  },
-
-  onScrollToElement: (selector) => {
-    try {
-      const el = document.querySelector(selector);
-      if (el) {
-        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-        // Flash highlight
-        // A second press while the first is still shown must not take the highlight for the
-        // element's own outline (it then stayed on the page for good).
-        const shown = scrollMarks.get(el);
-        if (shown) clearTimeout(shown.timer);
-        const prev = shown ? shown.prev : { outline: el.style.outline, offset: el.style.outlineOffset };
-        el.style.outline = `3px solid ${T.brand[500]}`;
-        el.style.outlineOffset = '2px';
-        scrollMarks.set(el, { prev, timer: setTimeout(() => { el.style.outline = prev.outline; el.style.outlineOffset = prev.offset; scrollMarks.delete(el); }, 2000) });
-      }
-    } catch {}
-  },
-
-  onStartElementPick: (nodeId) => {
-    beginFigmaPick(nodeId);
-  },
-
-  // Unmapping a node removes the design check it saved: what the panel shows unmapped
-  // must not still run as a step.
-  onRemoveMapping: (nodeId) => {
-    unmapNode(nodeId);
-    updateUI();
-  },
-
-  onDeleteNode: (nodeId) => {
-    // Remove from figmaNodes list
-    uiState.figmaNodes = uiState.figmaNodes.filter(n => n.id !== nodeId);
-    // Remove mapping and the saved check behind it
-    unmapNode(nodeId);
-    // Remove from node browser
-    figmaNodeBrowser?.removeNode(nodeId);
-    // Clear children if this was the active parent
-    if (uiState.activeNodeId === nodeId) {
-      uiState.activeNodeId = null;
-      uiState.childMatches = null;
-      uiState.childStats = null;
-      uiState.childImages = {};
-    }
-    uiState.comparisonResult = null;
-    updateUI();
-  },
-
-  onDeleteChild: (figmaId) => {
-    // Drop the mapping and the saved check first, then the row itself
-    unmapNode(figmaId);
-    uiState.childMatches = (uiState.childMatches || []).filter(m => m.figmaId !== figmaId);
-    const total = (uiState.childMatches || []).length;
-    const matched = (uiState.childMatches || []).filter(m => m.matched).length;
-    uiState.childStats = { total, matched, unmatched: total - matched };
-    uiState.figmaNodes = uiState.figmaNodes.filter(n => n.id !== figmaId);
-    // Remove image
-    if (uiState.childImages?.[figmaId]) {
-      const imgs = { ...uiState.childImages };
-      delete imgs[figmaId];
-      uiState.childImages = imgs;
-    }
+    if (!connected) showInfoToast('This project still has no Figma token. Add one in the project\'s settings on the dashboard, under “Design checks”.', { duration: 6000 });
     updateUI();
   },
 };
@@ -4005,10 +3768,7 @@ function syncCardHoverStyle() {
 function updateUI() {
   try { syncCardHoverStyle(); } catch { /* the page has no head yet */ }
   publishFrameState(); // the frames follow pause / resume / check mode
-  renderOverlay(overlayHandlers, {
-    ...uiState,
-    figmaBrowserState: figmaNodeBrowser?.getState() || null,
-  });
+  renderOverlay(overlayHandlers, uiState);
 }
 
 function mountOverlay() {
@@ -4034,8 +3794,6 @@ function unmountOverlay() {
   overlayContainer = null;
   overlayMounted = false;
 }
-
-const scrollMarks = new WeakMap();
 
 // ============================================================
 // Auto-restore on page load / navigation
@@ -4086,29 +3844,17 @@ async function restoreIfRecording({ adopted = false } = {}) {
     NetworkCapture.setIgnoredPrefix(await StorageService.getBackendUrl());
     mountOverlay();
 
-    // Restore Figma config from storage if available
+    // Whether the project has a Figma token: the last page's answer now, the platform's
+    // own as soon as it answers.
     const projectConfig = await StorageService.getProjectConfig();
-    if (projectConfig?.figmaFileKey) {
-      figmaConfig = { projectId: currentProjectId, fileKey: projectConfig.figmaFileKey, override: null };
-      uiState.figmaConnected = true;
-    }
+    if (projectConfig?.figmaToken || projectConfig?.figmaFileKey) { figmaConfig = { projectId: currentProjectId }; uiState.figmaConnected = true; }
+    loadProjectFigma(currentProjectId).then(() => updateUI()).catch(() => {});
 
     // The checks list: the last page's copy now, the session's own rows as soon as the
     // backend answers (and once more after the previous page's final batch has landed).
     uiState.savedChecks = await StorageService.getSavedChecks();
     reconcileSavedChecks(sessionState.sessionId);
     setTimeout(() => reconcileSavedChecks(sessionState.sessionId, { final: true }), 5000);
-
-    // Init Figma node browser
-    figmaNodeBrowser = new FigmaNodeBrowser();
-    if (figmaConfig) {
-      const backendUrl = await StorageService.getBackendUrl();
-      const apiKey = await StorageService.getBackendApiKey();
-      figmaNodeBrowser.configure(backendUrl, apiKey, figmaConfig.projectId, figmaConfig.override, [], (state) => {
-        uiState.figmaBrowserState = state;
-        updateUI();
-      });
-    }
 
     // Prime cached state so flushSync() can fire on beforeunload without async storage reads.
     const backendUrl = await StorageService.getBackendUrl();

@@ -22,6 +22,7 @@ test('whole-file mirrors are identical', { skip }, () => {
 test('shared-core blocks are identical', { skip }, () => {
   assert.equal(core(read(path.join(ext, 'inspector/PropertyComparator.js'))), core(read(path.join(runner, 'services/comparisonService.js'))), 'PropertyComparator.js vs comparisonService.js');
   assert.equal(core(read(path.join(ext, 'replay/figmaStyles.js'))), core(read(path.join(runner, 'services/figmaService.js'))), 'replay/figmaStyles.js vs figmaService.js');
+  assert.equal(core(read(path.join(ext, 'replay/designReport.js'))), core(read(path.join(runner, 'engine/visualChecker.js'))), 'replay/designReport.js vs visualChecker.js');
 });
 
 // Finding a recorded frame by its address: the same functions and the same failure sentence.

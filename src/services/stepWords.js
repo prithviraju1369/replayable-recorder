@@ -876,10 +876,21 @@ export function spacingSentence(data) {
 // sees); a check made elsewhere by its own label or the name of its Figma frame.
 export function designSentence(data) {
   const d = data || {};
-  const seen = String(d.elementLabel ?? '').replace(/\s+/g, ' ').trim();
+  // One design compared with several parts of the page reads by the design: "Check that 2
+  // parts of the page match the Figma design “Primary button”". A part that is switched off
+  // on the test's page is not counted.
+  const parts = Array.isArray(d.parts) ? d.parts.filter(p => p && typeof p === 'object' && (p.elementSelector || (Array.isArray(p.elementSelectors) && p.elementSelectors.length))) : [];
+  if (parts.length > 1) {
+    const on = parts.filter(p => p.off !== true).length;
+    const design = clip(String(d.figmaNodeName ?? '').replace(/\s+/g, ' ').trim(), 40);
+    const count = on === 1 ? '1 part of the page matches' : `${on || 'no'} parts of the page match`;
+    return design ? `Check that ${count} the Figma design “${design}”` : `Check that ${count} ${on === 1 ? 'its' : 'their'} Figma design`;
+  }
+  const one = parts[0] || d;
+  const seen = String(one.elementLabel ?? d.elementLabel ?? '').replace(/\s+/g, ' ').trim();
   // A name the recorder made of what is seen reads as it is ("the button “Checkout”").
   if (seen && /[“”]/.test(seen) && !/[#.\[>]/.test(seen.replace(/“[^”]*”/g, ''))) return `Check that ${clip(seen, 60)} matches its Figma design`;
-  const label = clip(d.label || d.elementLabel || d.figmaNodeName || '', 40);
+  const label = clip(d.label || seen || d.figmaNodeName || '', 40);
   return label ? `Check that “${label}” matches its Figma design` : 'Check that a part of the page matches its Figma design';
 }
 

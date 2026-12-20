@@ -53,7 +53,7 @@ global.CSS = { escape: cssEscape };
 
 import { test, describe, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { buildNetworkAssertionAction, buildNetworkNotCalledAction, buildVisualCheckAction, buildDragAction, buildDragOffsetAction, buildAssertionAction, buildTextAssertionAction, buildUrlAssertionAction, buildPageAssertionAction, buildRememberAction, buildPageHealthAction, buildLooksSameAction, buildValuesAction, buildCompareAction, buildListAction, TEXT_ASSERT_MAX_LEN, resetSequence } from './ActionBuilder.js';
+import { buildNetworkAssertionAction, buildNetworkNotCalledAction, buildDesignCheckAction, buildWindowSizeAction, designCheckLabel, buildDragAction, buildDragOffsetAction, buildAssertionAction, buildTextAssertionAction, buildUrlAssertionAction, buildPageAssertionAction, buildRememberAction, buildPageHealthAction, buildLooksSameAction, buildValuesAction, buildCompareAction, buildListAction, TEXT_ASSERT_MAX_LEN, resetSequence } from './ActionBuilder.js';
 
 // Clears accumulated elements between tests — without this, ids from an earlier
 // test (e.g. two tests both calling makeElement('drag-handle')) would collide
@@ -155,32 +155,44 @@ describe('buildNetworkAssertionAction', () => {
   });
 });
 
-describe('buildVisualCheckAction', () => {
+describe('buildDesignCheckAction', () => {
   beforeEach(() => {
     resetSequence();
   });
+  const design = { fileKey: 'FILE1', fileName: 'Shop', nodeId: '1:50', nodeName: 'Primary button' };
 
-  test('with no figmaConfig, omits figmaFileKey/figmaToken entirely', () => {
-    const action = buildVisualCheckAction('1:1', '.hero', [], null);
-    assert.equal('figmaFileKey' in action.visualCheckData, false);
-    assert.equal('figmaToken' in action.visualCheckData, false);
+  test('one design, every part of the page; the first part is also written where older apps read one element', () => {
+    const a = buildDesignCheckAction(design, [
+      { node: null, selector: 'main > button:nth-of-type(1)', label: 'the button “Add to basket” in “Backpack”' },
+      { node: null, selector: 'main > button:nth-of-type(2)', label: 'the button “Add to basket” in “Mug”' },
+    ], { checkKey: 'k1' });
+    const d = a.visualCheckData;
+    assert.equal(a.actionType, 'visual-check'); assert.equal(a.inputType, 'figma-comparison');
+    assert.equal(d.figmaFileKey, 'FILE1'); assert.equal(d.figmaFileName, 'Shop'); assert.equal(d.figmaNodeId, '1:50'); assert.equal(d.figmaNodeName, 'Primary button');
+    assert.deepEqual(d.parts.map(p => [p.key, p.elementSelector, p.elementLabel]), [['p1', 'main > button:nth-of-type(1)', 'the button “Add to basket” in “Backpack”'], ['p2', 'main > button:nth-of-type(2)', 'the button “Add to basket” in “Mug”']]);
+    assert.equal(d.elementSelector, 'main > button:nth-of-type(1)'); assert.equal(d.elementLabel, 'the button “Add to basket” in “Backpack”');
+    assert.equal('key' in d, false);
+    assert.equal(d.checkKey, 'k1');
+    assert.equal(d.label, 'Primary button → 2 parts of the page');
   });
 
-  test('with a project-configured figmaConfig (no override), includes figmaFileKey but not a token — the backend resolves the token from its own stored config at run time', () => {
-    const action = buildVisualCheckAction('1:1', '.hero', [], { projectId: 'proj1', fileKey: 'file123', override: null });
-    assert.equal(action.visualCheckData.figmaFileKey, 'file123');
-    assert.equal(action.visualCheckData.figmaToken, undefined);
+  test('what is compared is not part of the step, and neither is a token', () => {
+    const a = buildDesignCheckAction({ ...design, figmaToken: 'adhoc-token', token: 'adhoc-token' }, [{ node: null, selector: '#a' }]);
+    assert.equal('compareGroups' in a.visualCheckData, false); assert.equal('compareThings' in a.visualCheckData, false);
+    assert.equal(JSON.stringify(a).includes('adhoc-token'), false);
+    assert.equal(a.visualCheckData.label, 'Primary button → #a');
   });
 
-  test('a Figma token is never written into the step, whatever the config holds', () => {
-    const action = buildVisualCheckAction('1:1', '.hero', [], {
-      projectId: 'proj1',
-      fileKey: 'file123',
-      override: { figmaToken: 'adhoc-token', figmaFileKey: 'file123' },
-    });
-    assert.equal(action.visualCheckData.figmaFileKey, 'file123');
-    assert.equal('figmaToken' in action.visualCheckData, false);
-    assert.equal(JSON.stringify(action).includes('adhoc-token'), false);
+  test('designCheckLabel: parts switched off are not counted', () => {
+    assert.equal(designCheckLabel('Card', [{ elementLabel: 'a' }, { elementLabel: 'b', off: true }]), 'Card → a');
+    assert.equal(designCheckLabel('Card', [{ elementLabel: 'a' }, { elementLabel: 'b' }, { elementLabel: 'c' }]), 'Card → 3 parts of the page');
+  });
+
+  test('a change of the window\'s size is a browser step with the size', () => {
+    const a = buildWindowSizeAction({ width: 390.4, height: 844 }, 123);
+    assert.equal(a.actionType, 'browser'); assert.equal(a.capturedAt, 123);
+    assert.deepEqual(JSON.parse(a.value), { do: 'windowSize', width: 390, height: 844 });
+    assert.deepEqual(a.locatorValues, []);
   });
 });
 
@@ -355,19 +367,6 @@ test('checkLabel: stored label first, raw ids and selectors as the fallback', ()
   assert.equal(checkLabel('spacing-check', null), 'element → element');
 });
 
-test('buildVisualCheckAction: carries checkKey, node name and element label for the lists', () => {
-  const a = buildVisualCheckAction('1:60', 'body > main > h1', [], { fileKey: 'F', override: null }, { checkKey: 'k1', figmaNodeName: 'Hero title', element: { tag: 'h1', text: 'Build faster' } });
-  assert.equal(a.actionType, 'visual-check');
-  assert.equal(a.visualCheckData.checkKey, 'k1');
-  assert.equal(a.visualCheckData.figmaNodeName, 'Hero title');
-  assert.equal(a.visualCheckData.elementLabel, 'h1 "Build faster"');
-  assert.equal(a.visualCheckData.label, 'Hero title → h1 "Build faster"');
-  assert.equal(a.visualCheckData.figmaFileKey, 'F');
-  // A check built without the extras (the dashboard's shape) still replays the same way.
-  const bare = buildVisualCheckAction('1:60', 'body > h1');
-  assert.equal(bare.visualCheckData.checkKey, undefined);
-  assert.equal(bare.visualCheckData.label, '1:60 → body > h1');
-});
 
 test('buildSpacingCheckAction: labels both elements and keeps the measured gaps', () => {
   const a = buildSpacingCheckAction({
@@ -552,14 +551,15 @@ describe('press / hover / dialog / wait-for-url builders', () => {
 });
 
 describe('visual-check target', () => {
-  test('elementSelectors (click-style chain) and elementText are added; elementSelector stays', () => {
+  test('each part gets the click-style chain and a sample of its text; the address from the body stays', () => {
     const h1 = mount('<h1 id="hero-title">Build   faster\n with us</h1>');
-    const a = buildVisualCheckAction('1:60', 'body > h1', [], null, { checkKey: 'k', node: h1 });
-    assert.equal(a.visualCheckData.elementSelector, 'body > h1');
-    assert.ok(Array.isArray(a.visualCheckData.elementSelectors) && a.visualCheckData.elementSelectors.includes('#hero-title'));
+    const a = buildDesignCheckAction({ fileKey: 'F', nodeId: '1:60', nodeName: 'Hero title' }, [{ node: h1, selector: 'body > h1' }], { checkKey: 'k' });
+    const part = a.visualCheckData.parts[0];
+    assert.equal(part.elementSelector, 'body > h1');
+    assert.ok(Array.isArray(part.elementSelectors) && part.elementSelectors.includes('#hero-title'));
+    assert.equal(part.elementText, 'Build faster with us');
+    assert.deepEqual(a.visualCheckData.elementSelectors, part.elementSelectors, 'the first part, where one element is read');
     assert.equal(a.visualCheckData.elementText, 'Build faster with us');
-    const bare = buildVisualCheckAction('1:60', 'body > h1');
-    assert.ok(!('elementSelectors' in bare.visualCheckData), 'absent without the DOM node (older callers)');
     assert.deepEqual(visualCheckTarget(h1, () => ['a', 'b']), { elementSelectors: ['a', 'b'], elementText: 'Build faster with us' });
     assert.equal(visualCheckTarget(mount(`<p>${'x'.repeat(200)}</p>`)).elementText.length, 80);
   });

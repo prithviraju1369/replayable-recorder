@@ -1,76 +1,46 @@
 import { backendFetch } from './backendFetch.js';
-import { extractStyles as extractReplayStyles } from '../replay/figmaStyles.js';
-// The ad-hoc override travels via headers, not a query string or request body —
-// a query string would land in server/proxy access logs even though this is a
-// transient, user-pasted, one-off credential rather than a stored long-lived secret.
-function overrideHeaders(override) {
-  if (!override?.figmaToken || !override?.figmaFileKey) return {};
-  return { 'X-Figma-Override-Token': override.figmaToken, 'X-Figma-Override-File-Key': override.figmaFileKey };
-}
 
-async function proxyGet(backendUrl, apiKey, path, override) {
-  const res = await backendFetch(`${backendUrl}${path}`, {
-    headers: { Authorization: `Bearer ${apiKey}`, ...overrideHeaders(override) },
-  });
-  const body = await res.json();
-  if (!res.ok || !body.ok) throw new Error(body.error || `Backend returned ${res.status}`);
+// Every Figma read goes through the platform, which uses the token saved on the project:
+// a token never reaches this extension. `file` is the Figma file a read is about (a file's
+// key): the one a pasted link names, or the one a design check holds. A refusal carries
+// the platform's own sentence and its `code` (FIGMA_NOT_CONFIGURED, BAD_LINK,
+// FIGMA_TOKEN_REFUSED, FIGMA_FILE_NOT_FOUND, FIGMA_LIMIT, …).
+async function answer(res) {
+  let body = null;
+  try { body = await res.json(); } catch { /* not JSON */ }
+  if (!res.ok || !body?.ok) throw Object.assign(new Error(body?.error || `Replayable answered ${res.status}`), { code: body?.code || null, status: res.status });
   return body.data;
+}
+const query = (params) => {
+  const q = Object.entries(params).filter(([, v]) => v != null && v !== '').map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join('&');
+  return q ? `?${q}` : '';
+};
+async function proxyGet(backendUrl, apiKey, path) {
+  return answer(await backendFetch(`${backendUrl}${path}`, { headers: { Authorization: `Bearer ${apiKey}` } }));
+}
+async function proxyPost(backendUrl, apiKey, path, body) {
+  return answer(await backendFetch(`${backendUrl}${path}`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` }, body: JSON.stringify(body),
+  }));
 }
 
 const FigmaService = {
-  async getNodeData(backendUrl, apiKey, projectId, nodeId, override) {
-    return proxyGet(backendUrl, apiKey, `/api/projects/${projectId}/figma/nodes/${nodeId}`, override);
+  // What a pasted link shows: { file: { key, name }, page, pages, from, designs: [row] },
+  // a row being { id, name, type, width, height, text?, children?, more? }. With `file`
+  // and `node` instead of `link`: what is inside one row (a page, or a frame cut short).
+  async listDesigns(backendUrl, apiKey, projectId, { link = null, file = null, node = null } = {}) {
+    return proxyGet(backendUrl, apiKey, `/api/projects/${projectId}/figma/designs${query(link ? { link } : { file, node })}`);
   },
 
-  async getNodeImage(backendUrl, apiKey, projectId, nodeId, override) {
-    return proxyGet(backendUrl, apiKey, `/api/projects/${projectId}/figma/nodes/${nodeId}/image`, override);
+  // Several designs of one file in one read: { id: node | null }. `fresh` asks Figma again
+  // (a run does; the recorder's list may be two minutes old).
+  async getNodes(backendUrl, apiKey, projectId, file, ids, { fresh = false } = {}) {
+    if (!ids || !ids.length) return {};
+    return proxyPost(backendUrl, apiKey, `/api/projects/${projectId}/figma/nodes`, { file: file || null, ids, fresh });
   },
 
-  async getNodeImages(backendUrl, apiKey, projectId, nodeIds, override) {
-    if (!nodeIds.length) return {};
-    const res = await backendFetch(`${backendUrl}/api/projects/${projectId}/figma/images`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}`, ...overrideHeaders(override) },
-      body: JSON.stringify({ nodeIds }),
-    });
-    const body = await res.json();
-    if (!res.ok || !body.ok) return {};
-    return body.data || {};
-  },
-
-  async fetchContentChildren(backendUrl, apiKey, projectId, parentNodeId, override) {
-    return proxyGet(backendUrl, apiKey, `/api/projects/${projectId}/figma/nodes/${parentNodeId}/children`, override);
-  },
-
-  // The inspector's entries ({ value, eligible, auto }) over the ONE extraction replay
-  // uses (replay/figmaStyles.js, mirrored from the runner's figmaService): same property
-  // set and values (font style, the "none" defaults for text decoration and case, per-corner
-  // radii, border, gap), so the live score is the score a run will report. `auto` marks a
-  // value Figma computes itself (a line height left to the font).
-  extractStyles(node) {
-    const flat = extractReplayStyles(node);
-    const styles = {};
-    for (const prop of Object.keys(flat)) {
-      styles[prop] = this._createEntry(flat[prop]);
-      styles[prop].auto = flat.autoProps.has(prop);
-    }
-    return styles;
-  },
-
-  _createEntry(value) {
-    const eligible = value !== undefined && value !== null && value !== 'N/A';
-    return { value, eligible, auto: false };
-  },
-
-  getChildren(node) {
-    if (!node.children) return [];
-    return node.children.map(child => ({ id: child.id, name: child.name, type: child.type, visible: child.visible !== false }));
-  },
-
-  createNodeHash(node, hash = {}) {
-    hash[node.id] = node;
-    if (node.children) for (const child of node.children) this.createNodeHash(child, hash);
-    return hash;
+  async getNodeData(backendUrl, apiKey, projectId, nodeId, file = null, { fresh = false } = {}) {
+    return proxyGet(backendUrl, apiKey, `/api/projects/${projectId}/figma/nodes/${encodeURIComponent(nodeId)}${query({ file: typeof file === 'string' ? file : null, fresh: fresh ? 1 : null })}`);
   },
 };
 export default FigmaService;

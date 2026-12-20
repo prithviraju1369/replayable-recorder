@@ -32,7 +32,7 @@ import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { executeStep, paddingDistances, paddingExpectations as replayExpectations, isPaddingCheck } from './stepExecutor.js';
 import SpacingMeasurer, { paddingMeasurement, PADDING_SIDES } from '../inspector/SpacingMeasurer.js';
-import { buildPaddingCheckAction, buildSpacingCheckAction, buildVisualCheckAction, paddingExpectations, checkLabel } from '../recorder/ActionBuilder.js';
+import { buildPaddingCheckAction, buildSpacingCheckAction, paddingExpectations, checkLabel } from '../recorder/ActionBuilder.js';
 import FigmaService from '../services/FigmaService.js';
 import StorageService from '../services/StorageService.js';
 
@@ -158,26 +158,25 @@ describe('a design check\'s choice of what to compare', () => {
   const BLUE = '<p id="t" style="color: rgb(0, 0, 255); font-family: Inter; font-size: 16px; font-weight: 400; font-style: normal; text-transform: none; line-height: 24px; text-align: left">Hi</p>';
   const visual = (vcd) => act({ figmaNodeId: '1:2', elementSelector: '#t', ...vcd }, 'visual-check');
 
-  test('buildVisualCheckAction stores the choice only when one was made', () => {
-    const none = buildVisualCheckAction('1:2', '#t', [], null, {});
-    assert.equal('compareGroups' in none.visualCheckData, false);
-    assert.equal('compareGroups' in buildVisualCheckAction('1:2', '#t', [], null, { compareGroups: [] }).visualCheckData, false);
-    assert.deepEqual(buildVisualCheckAction('1:2', '#t', [], null, { compareGroups: ['color', 'border'] }).visualCheckData.compareGroups, ['color', 'border']);
-  });
-
-  test('in-browser replay: the wrong colour passes when colour is left out and fails when it is chosen', async () => {
+  test('in-browser replay: a wrong colour is reported when colour is compared, and not when it is left out', async () => {
     FigmaService.getNodeData = async () => figmaText;
     StorageService.getBackendUrl = async () => 'http://backend'; StorageService.getBackendApiKey = async () => 'k';
     document.body.innerHTML = BLUE;
-    const legacy = await executeStep(visual({}), { projectId: 'p1' });
-    assert.equal(legacy.ok, false); assert.equal('groupsCompared' in legacy.visualComparison, false);
+    // No choice anywhere: the standard set (colour, typography, border). A difference is a
+    // warning on a step that passed: the page works, it does not look as designed.
+    const standard = await executeStep(visual({}), { projectId: 'p1' });
+    assert.equal(standard.ok, true); assert.equal(standard.warned, true);
+    assert.equal(standard.visualComparison.verdict, 'different'); assert.equal(standard.visualComparison.choice, 'default');
+    assert.match(standard.warning, /^1 difference from the design: text colour is #0000FF on the page and #FF0000 in Figma/);
+    // A check from before single things were ticked: its groups are its own choice.
     const typography = await executeStep(visual({ compareGroups: ['typography'] }), { projectId: 'p1' });
-    assert.equal(typography.ok, true);
-    assert.deepEqual(typography.visualComparison.groupsCompared, ['typography']);
-    assert.deepEqual(typography.visualComparison.groupsSkipped, ['color', 'size', 'spacing', 'border']);
-    assert.ok(typography.visualComparison.skippedProperties.includes('color'));
-    const withColour = await executeStep(visual({ compareGroups: ['typography', 'color'] }), { projectId: 'p1' });
-    assert.equal(withColour.ok, false);
-    assert.deepEqual(withColour.visualComparison.mismatches.map(m => m.property), ['color']);
+    assert.equal(typography.ok, true); assert.equal(typography.warned, undefined);
+    assert.equal(typography.visualComparison.verdict, 'same'); assert.equal(typography.visualComparison.choice, 'design');
+    assert.ok(!typography.visualComparison.things.includes('color'));
+    // The test's choice, written into the step by the platform when the run starts.
+    const ticked = await executeStep(visual({ compareThings: ['fontSize', 'color'], compareChoice: 'test' }), { projectId: 'p1' });
+    assert.equal(ticked.visualComparison.choice, 'test');
+    assert.deepEqual(ticked.visualComparison.parts[0].rows.map(r => [r.thing, r.match]).sort(), [['color', false], ['fontSize', true]]);
+    assert.deepEqual(ticked.visualComparison.mismatches.map(m => m.property), ['color']);
   });
 });

@@ -188,7 +188,7 @@ export function elementSummary(el) {
 export function checkLabel(actionType, data = {}) {
   const d = data || {};
   if (d.label) return d.label;
-  if (actionType === 'visual-check') return `${d.figmaNodeName || d.figmaNodeId || 'Figma node'} → ${d.elementLabel || d.elementSelector || 'element'}`;
+  if (actionType === 'visual-check') return Array.isArray(d.parts) && d.parts.length > 1 ? designCheckLabel(d.figmaNodeName || d.figmaNodeId || 'Figma design', d.parts) : `${d.figmaNodeName || d.figmaNodeId || 'Figma node'} → ${d.elementLabel || d.elementSelector || 'element'}`;
   if (actionType === 'spacing-check' && d.mode === 'padding') return `${d.element1Label || d.element1Tag || 'element'} inside ${d.element2Label || d.element2Tag || 'element'}`;
   if (actionType === 'spacing-check') return `${d.element1Label || d.element1Tag || 'element'} → ${d.element2Label || d.element2Tag || 'element'}`;
   return actionType;
@@ -209,30 +209,60 @@ export function visualCheckTarget(node, selectorsFor = generateSelectors) {
   return { elementSelectors: chain, elementText: textSample(node.innerText ?? node.textContent) };
 }
 
-// `compareGroups`: which property groups the person chose to compare (colour, typography,
-// size, spacing, border: PropertyComparator.PROPERTY_GROUPS). Stored only when a choice
-// was made; a check without the field compares everything, as checks always did.
-export function buildVisualCheckAction(figmaNodeId, elementSelector, properties = [], figmaConfig = null, { checkKey = null, figmaNodeName = null, element = null, node = null, selectorsFor = generateSelectors, compareGroups = null } = {}) {
+// The person changed the size of the window while recording (dragged it, or switched the
+// browser's device toolbar to a phone): kept as the step a run repeats at that point, so
+// what follows is tested at the size the person saw. The same `browser` step the test's
+// page adds as "Change the size of the window"; delete it there to keep one size.
+export function buildWindowSizeAction({ width, height }, capturedAt = Date.now()) {
   sequenceCounter++;
-  const elementLabel = element ? describeElement(element) : null;
-  const nodeName = figmaNodeName || figmaNodeId;
+  return {
+    sequence: sequenceCounter, actionType: 'browser', url: window.location.href,
+    locatorType: null, locatorValues: [], inputType: null,
+    value: JSON.stringify({ do: 'windowSize', width: Math.round(width), height: Math.round(height) }), visualCheckData: null, capturedAt,
+  };
+}
+
+// A design check: ONE Figma design and every part of the page that shows it.
+//   design: { fileKey, fileName?, nodeId, nodeName? }   the file is the one the pasted link named
+//   parts:  [{ node, selector, label? }]                 `selector` is the address from the body
+//                                                        (inspector/PartPicker.js treeSelector)
+// Each part gets the chain a click gets and a sample of its text (visualCheckTarget). The
+// first part is also written at the top (`elementSelector`, `elementSelectors`,
+// `elementText`, `elementLabel`), where the apps people already have read ONE element.
+// What is compared is not here: it is ticked on the test's page (the platform writes the
+// test's choice into the step when a run starts). A Figma token is never part of a step.
+export function buildDesignCheckAction(design, parts, { checkKey = null, selectorsFor = generateSelectors } = {}) {
+  sequenceCounter++;
+  const nodeName = String(design?.nodeName || design?.nodeId || 'Figma design');
+  const list = (parts || []).map((p, i) => ({
+    key: `p${i + 1}`,
+    elementSelector: p.selector || '',
+    ...visualCheckTarget(p.node, selectorsFor),
+    ...(p.label ? { elementLabel: p.label } : {}),
+  }));
+  const { key, ...first } = list[0] || {};
   return {
     sequence: sequenceCounter, actionType: 'visual-check', url: window.location.href,
     locatorType: null, locatorValues: [], inputType: 'figma-comparison', value: null,
     visualCheckData: {
-      figmaNodeId, elementSelector, properties,
-      ...visualCheckTarget(node, selectorsFor),
-      // The file only. A Figma token is never part of a step: the platform uses the one
-      // stored with the project, for the inspector and for every run.
-      ...(figmaConfig && { figmaFileKey: figmaConfig.fileKey }),
+      figmaFileKey: design?.fileKey || null,
+      ...(design?.fileName ? { figmaFileName: String(design.fileName).slice(0, 200) } : {}),
+      figmaNodeId: design?.nodeId, figmaNodeName: nodeName,
+      parts: list,
+      ...first,
+      properties: [],
       ...(checkKey && { checkKey }),
-      ...(Array.isArray(compareGroups) && compareGroups.length ? { compareGroups: [...compareGroups] } : {}),
-      figmaNodeName: nodeName,
-      ...(elementLabel && { elementLabel }),
-      label: `${nodeName} → ${elementLabel || elementSelector}`,
+      label: designCheckLabel(nodeName, list),
     },
     capturedAt: Date.now(),
   };
+}
+// "Primary button → the button “Add to basket”", "Primary button → 2 parts of the page".
+export function designCheckLabel(nodeName, parts) {
+  const on = (parts || []).filter(p => p && p.off !== true);
+  if (on.length > 1) return `${nodeName} → ${on.length} parts of the page`;
+  const one = on[0] || (parts || [])[0] || {};
+  return `${nodeName} → ${one.elementLabel || one.elementSelector || 'a part of the page'}`;
 }
 
 // One end of a spacing check. With the DOM node in hand (a measurement from the page)

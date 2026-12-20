@@ -771,6 +771,8 @@ export function createBrowserRunner(deps) {
         handlerResult = action.action_type === 'switch-tab' ? await switchTab(action) : await closeTab(action, tabId);
         if (stopRequested) throw STOP;
         if (handlerResult.tabId !== tabId) { tabId = handlerResult.tabId; current.tabId = tabId; await persist(); onProgress({ index: i + 1, total: actions.length, tabChanged: true }); }
+      } else if (action.action_type === 'browser') {
+        handlerResult = await browserStep(action, tabId);
       } else if (action.action_type === 'wait') {
         handlerResult = { selectorUsed: null };
         const ms = Math.max(0, Number(action.value) || 1000);
@@ -784,7 +786,8 @@ export function createBrowserRunner(deps) {
         await waitForContentScript(tabId);
         await sendProgress(tabId, { index: i + 1, total: actions.length, actionType: action.action_type });
         // "Only if shown" inside a frame that is not there this time: skipped like the element.
-        const r = await sendStep(tabId, action, job, startTime).catch((err) => { if (onlyIfShown(action) && frameChainOf(action) && /frame/i.test(String(err?.message))) return notShownResult(); throw err; });
+        let r = await sendStep(tabId, action, job, startTime).catch((err) => { if (onlyIfShown(action) && frameChainOf(action) && /frame/i.test(String(err?.message))) return notShownResult(); throw err; });
+        if (!r.ok && action.action_type === 'visual-check') r = notComparedAtThisWidth(r) || r;
         if (!r.ok) throw Object.assign(new Error(r.error || 'Step failed'), { details: r.details ?? null, visualComparison: r.visualComparison ?? null, locatorLog: r.locatorLog ?? null });
         handlerResult = r;
         // What a `condition` step found decides whether the steps of its block run.
@@ -886,6 +889,84 @@ export function createBrowserRunner(deps) {
     return { failed: hasFailure, ...(hasFailure ? { failedStep, error: stopped ? STOPPED_REASON : failedError } : {}), ...(stopped ? { stopped: true } : {}) };
   }
 
+  // "Make the window W × H" in the person's own browser: the window is resized until the
+  // page area is that size, and put back when the run ends (`restoreWindow`). A browser
+  // window cannot be made as narrow as a phone, so the step then says the size it got (a
+  // warning: the steps after it run at that size) and where the exact size can be had. The
+  // other things a browser step does (cookies, storage, the clock, the location) need the
+  // run engine: said plainly, where "Unknown action type" used to be.
+  let windowBefore = null;
+  // The size the last "Make the window" step asked for and did not get, until one succeeds.
+  // A design's part that is then not on the page is not a fault of the page: the design was
+  // made for a width this window cannot have, so the check is "not compared", with that
+  // reason (the review of 2026-12-21: "The button “Menu” was not found" read as a broken
+  // site, and the real cause was one step up, as a warning).
+  let windowShort = null;
+  function notComparedAtThisWidth(r) {
+    const vc = r?.visualComparison;
+    if (!windowShort || !vc || vc.verdict !== 'missing') return null;
+    const missing = (vc.parts || []).filter(p => !p.off && p.found === false);
+    if (!missing.length || missing.some(p => p.reason)) return null;   // "another element now" is a finding at any width
+    const { want, got } = windowShort;
+    const what = String(r.error || 'A part of the page was not found').replace(/[.\s]+$/, '');
+    const message = `The window could not be made ${want.width} × ${want.height} in your own browser${got ? ` (the page area is ${got.width} wide)` : ''}. ${what}, which a page that wide may not show, so this design was not compared. Run the test on a computer or in the cloud for the exact size.`;
+    return { ok: true, warned: true, warning: message, selectorUsed: r.selectorUsed ?? null, locatorLog: r.locatorLog ?? null, visualComparison: { ...vc, verdict: 'not-compared', errorMessage: message, notCompared: { code: 'window-size', message } } };
+  }
+  async function browserStep(action, tabId) {
+    let spec = {};
+    try { spec = JSON.parse(action.value || '{}') || {}; } catch { /* said below */ }
+    if (spec.do !== 'windowSize') throw new Error('This step changes the browser itself (cookies, storage, the clock, the location or a new tab), which a run in your own browser does not do. Run the test on a computer or in the cloud');
+    const want = { width: Math.round(Number(spec.width)), height: Math.round(Number(spec.height)) };
+    if (!(want.width >= 100 && want.width <= 5000 && want.height >= 100 && want.height <= 5000)) throw new Error('The width and the height are numbers from 100 to 5000');
+    const details = (got) => ({ kind: 'browser', do: 'windowSize', wanted: want, ...(got ? { got } : {}) });
+    const cannot = (got) => {
+      const warning = `The window could not be made ${want.width} × ${want.height} in your own browser${got ? `: the page area is ${got.width} × ${got.height}, and the steps after this one run at that size` : ''}. A browser window cannot be as narrow as a phone; run the test on a computer or in the cloud for the exact size`;
+      windowShort = { want, got };
+      return { selectorUsed: null, warned: true, warning, visualComparison: details(got) };
+    };
+    if (!windows?.update || !windows?.get) return cannot(null);
+    const sizeOf = async () => { const t = await tabs.get(tabId); return { windowId: t.windowId, width: Math.round(t.width), height: Math.round(t.height) }; };
+    let now = await sizeOf();
+    const win = await windows.get(now.windowId);
+    if (!windowBefore) windowBefore = { windowId: win.id, state: win.state, width: win.width, height: win.height, left: win.left, top: win.top };
+    // Twice: the first change may take the window out of "maximized", which changes its frame.
+    for (let round = 0; round < 2 && (Math.abs(now.width - want.width) > 1 || Math.abs(now.height - want.height) > 1); round++) {
+      const w = await windows.get(now.windowId);
+      await windows.update(now.windowId, { state: 'normal', width: Math.round(w.width + (want.width - now.width)), height: Math.round(w.height + (want.height - now.height)) });
+      await sleep(T.windowResize ?? 350);
+      now = await sizeOf();
+    }
+    const got = { width: now.width, height: now.height };
+    if (Math.abs(got.width - want.width) > 2 || Math.abs(got.height - want.height) > 2) return cannot(got);
+    windowShort = null;
+    return { selectorUsed: null, visualComparison: details(got) };
+  }
+  async function restoreWindow() {
+    const before = windowBefore; windowBefore = null; windowShort = null;
+    if (!before || !windows?.update) return;
+    try {
+      if (before.state === 'normal') await windows.update(before.windowId, { state: 'normal', width: before.width, height: before.height, left: before.left, top: before.top });
+      else await windows.update(before.windowId, { state: before.state });
+    } catch { /* the window was closed */ }
+  }
+
+  // One read of Figma for all the designs of a file this run compares (Figma allows few
+  // reads a minute): the platform keeps it for the steps, which then ask one by one.
+  async function primeDesigns(job) {
+    const byFile = new Map();
+    for (const a of job.actions || []) {
+      const d = a.action_type === 'visual-check' && !isTurnedOff(a) ? a.visual_check_data : null;
+      if (!d?.figmaNodeId) continue;
+      const file = d.figmaFileKey || job.figma?.fileKey || '';
+      byFile.set(file, [...(byFile.get(file) || []), d.figmaNodeId]);
+    }
+    const projectId = job.figma?.projectId || job.projectId;
+    if (!projectId) return;
+    for (const [file, ids] of byFile) {
+      try { await api(`/api/projects/${projectId}/figma/nodes`, { method: 'POST', body: { file: file || null, ids: [...new Set(ids)], fresh: true } }); } catch { /* each design check says why itself */ }
+    }
+  }
+
   // Where the replay page opens: a tab in the current window, or its own window
   // (`newWindow`, the extension's "Open in a new window" setting) so the run does not sit
   // among the user's tabs. Same profile either way: cookies and extensions are shared,
@@ -930,6 +1011,7 @@ export function createBrowserRunner(deps) {
       try {
         await clearNetworkBuffer();
         await registerInterceptor();
+        await primeDesigns(job);
         outcome = await execute(job, tab.id, speed);
       } catch (err) {
         console.error('[QA-SW] browser run failed:', err);
@@ -938,6 +1020,7 @@ export function createBrowserRunner(deps) {
         outcome = { failed: true, error: err.message, failedStep: current?.index || null };
       } finally {
         clearInterval(keepalive);
+        await restoreWindow();
         tabs.onCreated?.removeListener(onTabCreated);
         tabs.onRemoved?.removeListener(onTabRemoved);
         const lastTab = current?.tabId ?? tab.id;

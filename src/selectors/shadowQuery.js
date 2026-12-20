@@ -25,7 +25,10 @@ export function normText(el) { return (el?.textContent || '').replace(/\s+/g, ' 
 // selector landed on the element that was measured, not a lookalike. Same function on
 // both ends so the comparison is exact; the runner carries its own copy.
 export const TEXT_SAMPLE_LENGTH = 80;
-export function textSample(text) { return String(text || '').replace(/\s+/g, ' ').trim().slice(0, TEXT_SAMPLE_LENGTH); }
+// The cut can end on a space: taken off, so that a sample of a sample is the same sample.
+// (It was not, and a check whose text had a space at the 80th place failed with "found
+// something other than what was recorded" on the very element that was recorded.)
+export function textSample(text) { return String(text || '').replace(/\s+/g, ' ').trim().slice(0, TEXT_SAMPLE_LENGTH).trimEnd(); }
 const INTERACTIVE_TAGS = /^(BUTTON|A|LABEL|SUMMARY|OPTION|LI|TD|TH|SELECT)$/;
 const INTERACTIVE_ROLES = /^(button|link|tab|menuitem|option|checkbox|radio|switch|treeitem|row|gridcell|cell)$/;
 export function isInteractive(el) { return INTERACTIVE_TAGS.test(el.tagName) || INTERACTIVE_ROLES.test(el.getAttribute('role') || ''); }

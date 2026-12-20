@@ -1,10 +1,11 @@
-// Compares a Figma node's styles with an element's computed styles: the inspector's live
-// score (compareStyles) and the in-browser replay of a design check (compareProperties).
+// Compares a Figma design's styles with an element's computed styles (compareProperties):
+// the in-browser replay of a design check, and the recorder's "now" line on a check just
+// added, which is the same report code (replay/designReport.js).
 //
 // SHARED WITH THE RUNNER: everything between the "shared core" markers is the same text as
 // replayable/runner/src/services/comparisonService.js. IGNORED_FOR_SCORE,
 // TOLERANCES, COLOR_TOLERANCE and compareProperty must stay identical on both sides,
-// otherwise the inspector, a browser run and a worker run disagree about the same check.
+// otherwise the recorder, a browser run and a worker run disagree about the same check.
 // PropertyComparator.test.js pins the constants and mirrors.test.js compares the block.
 
 // ── shared core (keep identical in both repos) ──────────────────────────────────────────
@@ -50,6 +51,31 @@ export function groupOf(prop) { return GROUP_IDS.find(g => PROPERTY_GROUPS[g].in
 export function normalizeGroups(value) {
   if (!Array.isArray(value)) return null;
   const chosen = GROUP_IDS.filter(g => value.includes(g));
+  return chosen.length ? chosen : null;
+}
+
+// What a person ticks on the test's page, one by one ("What this test compares"): a thing is
+// one property, or the few that say one thing (the four corners, the four paddings). Kept in
+// the order the page shows them. `visual_check_data.compareThings` (one design) or the test's
+// own choice (`sessions.design_compare`) holds a list of these ids.
+export const COMPARE_THINGS = {
+  color: ['color'], backgroundColor: ['backgroundColor'], opacity: ['opacity'],
+  fontFamily: ['fontFamily'], fontSize: ['fontSize'], fontWeight: ['fontWeight'], lineHeight: ['lineHeight'], letterSpacing: ['letterSpacing'],
+  fontStyle: ['fontStyle'], textAlign: ['textAlign'], textDecoration: ['textDecoration'], textTransform: ['textTransform'],
+  borderRadius: ['borderRadius', 'borderTopLeftRadius', 'borderTopRightRadius', 'borderBottomRightRadius', 'borderBottomLeftRadius'], borderWidth: ['borderWidth'], borderColor: ['borderColor'],
+  width: ['width'], height: ['height'],
+  padding: ['paddingLeft', 'paddingRight', 'paddingTop', 'paddingBottom'], gap: ['gap'],
+};
+export const THING_IDS = Object.keys(COMPARE_THINGS);
+export function thingOf(prop) { return THING_IDS.find(t => COMPARE_THINGS[t].includes(prop)) || null; }
+// The things of a group, and of several groups, in the fixed order.
+export function thingsOfGroups(groups) { return THING_IDS.filter(t => (groups || []).includes(groupOf(COMPARE_THINGS[t][0]))); }
+// What is compared when nobody chose: colour, typography and border, thing by thing.
+export const DEFAULT_THINGS = thingsOfGroups(DEFAULT_GROUPS);
+// A stored choice of things → the known ones in the fixed order, or null for "no choice".
+export function normalizeThings(value) {
+  if (!Array.isArray(value)) return null;
+  const chosen = THING_IDS.filter(t => value.includes(t));
   return chosen.length ? chosen : null;
 }
 
@@ -170,13 +196,19 @@ export function compareProperty(prop, figmaVal, webVal, { auto = false } = {}) {
 // one, only the properties of the chosen groups are compared and ALL of them count toward
 // the verdict (choosing "size" means asking for it to be checked); the comparable
 // properties of the other groups are named in `skippedProperties` and never looked at.
-export function compareProperties(figmaStyles, webStyles, { groups = null } = {}) {
+// `things` is the finer choice (see COMPARE_THINGS) and wins over `groups`: only the
+// properties of the ticked things are compared, and all of them count.
+// `rows` lists every property that was compared, the same ones too, for a report that
+// shows both: [{ property, expected, actual, match }].
+export function compareProperties(figmaStyles, webStyles, { groups = null, things = null } = {}) {
   const mismatches = [];
   const propertiesCompared = [];
   const informational = []; // Layout props excluded from score
   const skipped = [];
+  const rows = [];
   const autoProps = figmaStyles.autoProps instanceof Set ? figmaStyles.autoProps : new Set();
-  const chosen = normalizeGroups(groups);
+  const ticked = normalizeThings(things);
+  const chosen = ticked ? null : normalizeGroups(groups);
 
   for (const prop of Object.keys(figmaStyles)) {
     const figmaVal = figmaStyles[prop];
@@ -185,13 +217,15 @@ export function compareProperties(figmaStyles, webStyles, { groups = null } = {}
     if (figmaVal === undefined || figmaVal === null) continue;
     if (webVal === undefined || webVal === null) continue;
 
+    if (ticked && !ticked.includes(thingOf(prop))) { skipped.push(prop); continue; }
     if (chosen && !chosen.includes(groupOf(prop))) { skipped.push(prop); continue; }
 
     const verdict = compareProperty(prop, figmaVal, webVal, { auto: autoProps.has(prop) });
     if (!verdict) continue;
 
-    const isIgnored = !chosen && IGNORED_FOR_SCORE.has(prop);
+    const isIgnored = !chosen && !ticked && IGNORED_FOR_SCORE.has(prop);
     (isIgnored ? informational : propertiesCompared).push(prop);
+    if (!isIgnored) rows.push({ property: prop, expected: verdict.expected, actual: verdict.actual, match: verdict.match });
 
     if (!verdict.match) {
       mismatches.push({
@@ -219,55 +253,10 @@ export function compareProperties(figmaStyles, webStyles, { groups = null } = {}
     // Only for a check with a choice: which groups were compared, which were left out,
     // and the properties that were not looked at because of it.
     ...(chosen ? { groupsCompared: chosen, groupsSkipped: GROUP_IDS.filter(g => !chosen.includes(g)), skippedProperties: skipped } : {}),
+    ...(ticked ? { thingsCompared: ticked, skippedProperties: skipped } : {}),
+    rows,
     // Pass/fail looks only at scored mismatches (not informational layout diffs).
     passed: scoredMismatches.length === 0,
   };
 }
 // ── end shared core ──────────────────────────────────────────────────────────────────────
-
-// The inspector panel's view of the SAME comparison a replay makes. figmaStyles is
-// services/FigmaService.js extractStyles ({ prop: { value, eligible, auto } }, built from
-// the replay's extractor) and webStyles is ElementInspector.getElementStyles (the replay's
-// style reader). The entries are flattened and handed to compareProperties above, so the
-// score, the compared properties and the mismatches are literally the replay's; `results`
-// adds one row per compared property for the panel's table.
-// `groups`: the person's choice of what to compare (PROPERTY_GROUPS); none = everything.
-export function compareStyles(figmaStyles, webStyles, { groups = null } = {}) {
-  const flat = {};
-  const autoProps = new Set();
-  Object.defineProperty(flat, 'autoProps', { value: autoProps, enumerable: false });
-  for (const prop of Object.keys(figmaStyles)) {
-    const entry = figmaStyles[prop];
-    if (!entry || !entry.eligible) continue;
-    // Not design values: visibility, and a dimension that follows its content.
-    if (prop === 'visible') continue;
-    if (entry.auto && (prop === 'width' || prop === 'height')) continue;
-    flat[prop] = entry.value;
-    if (entry.auto) autoProps.add(prop);
-  }
-  const web = {};
-  for (const prop of Object.keys(webStyles || {})) {
-    const raw = webStyles[prop];
-    web[prop] = raw && typeof raw === 'object' && 'value' in raw ? raw.value : raw;
-  }
-
-  const comparison = compareProperties(flat, web, { groups });
-  const informational = new Set(comparison.informationalProperties);
-  const missed = new Map(comparison.mismatches.map(m => [m.property, m]));
-  const results = comparison.propertiesCompared.map((prop) => {
-    const verdict = compareProperty(prop, flat[prop], web[prop], { auto: autoProps.has(prop) });
-    const row = { property: prop, figma: flat[prop], web: web[prop], match: !missed.has(prop), ignored: informational.has(prop) };
-    if (verdict.difference != null) row.difference = verdict.difference;
-    // Colours and font families are shown formatted; so is a value that is not what it
-    // looks like (a line height of `normal`).
-    if (COLOR_PROPS.has(prop) || prop === 'fontFamily' || String(verdict.actual) !== String(web[prop])) {
-      row.figmaFormatted = String(verdict.expected);
-      row.webFormatted = String(verdict.actual);
-    }
-    return row;
-  });
-  // Panel order: scored rows first is what compareProperties already gives.
-  const total = comparison.scoredProperties.length;
-  const mismatched = comparison.mismatches.filter(m => !m.ignored).length;
-  return { ...comparison, results, total, matched: total - mismatched, mismatched };
-}

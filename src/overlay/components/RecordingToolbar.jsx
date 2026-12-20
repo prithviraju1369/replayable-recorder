@@ -16,11 +16,11 @@ const LowContext = createContext(false);
 const MENU_GLYPH = { thing: 'target', page: '▣', 'element-visible': 'target', 'element-has': 'search', accessible: 'accessibility', 'text-visible': 'T', 'url-contains': '/', network: 'network', figma: 'F', spacing: '↔', remember: '=', list: '≡', 'page-health': '♥', 'looks-same': '▣' };
 
 export default function RecordingToolbar({
-  isPaused, actionCount, stepCount, stepTip, hasComparisons, syncError, syncReason, syncAuthError,
+  isPaused, actionCount, stepCount, stepTip, syncError, syncReason, syncAuthError,
   activeCheckKind, isInspecting, isNetworkPanelOpen, figmaConnected,
   canUndo, saveState, canCopy, inserting,
-  onPause, onResume, onStop, onUndo, onAddCheck, onExportReport, onOpenSession, onCopyLastStep,
-  onHandlePointerDown, onHandleDoubleClick, onOpenGuide, onOwnEscape, onCancelCheck, low = false,
+  onPause, onResume, onStop, onUndo, onAddCheck, onOpenSession, onCopyLastStep,
+  onHandlePointerDown, onHandleDoubleClick, onOpenGuide, onOpenProjectSettings, onOwnEscape, onCancelCheck, low = false,
 }) {
   // Its tips open above it when it rests low on the window (its place since 1.0.37).
   const tipAt = low ? { bottom: '34px' } : { top: '34px' };
@@ -40,6 +40,14 @@ export default function RecordingToolbar({
   }, [menuOpen]);
   // The grip says what it is for the moment the pointer is on it (it had no label).
   const [gripTip, setGripTip] = useState(false);
+  // In a window as narrow as a phone (a phone design is checked at the phone's size) the
+  // bar must still fit: the count loses its word, "9" for "9 steps".
+  const [narrow, setNarrow] = useState(() => window.innerWidth < 440);
+  useEffect(() => {
+    const onResize = () => setNarrow(window.innerWidth < 440);
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
   // The counter says what it counts when the pointer is on it ("Step 1 is opening this page").
   const [countTipOn, setCountTipOn] = useState(false);
   // The steps the saved test will have (content/index.js keeps the number); `actionCount`
@@ -106,8 +114,8 @@ export default function RecordingToolbar({
           : <span data-testid="rec-state" aria-label={stateLabel} style={{ color: chrome.text, fontSize: font.size.sm, fontWeight: font.weight.semibold, letterSpacing: '0.02em' }}>Rec</span>}
         <span data-testid="step-count" aria-label={stepTip ? `${stepsText(shown)}. ${stepTip}` : undefined}
           onMouseEnter={() => setCountTipOn(true)} onMouseLeave={() => setCountTipOn(false)}
-          style={{ color: chrome.text, fontSize: font.size.sm, fontWeight: font.weight.medium, whiteSpace: 'nowrap', ...tabular, ...((isPaused || failed) ? { position: 'absolute', width: '1px', height: '1px', overflow: 'hidden', clip: 'rect(0 0 0 0)' } : { minWidth: '50px' }) }}>
-          {stepsText(shown)}
+          style={{ color: chrome.text, fontSize: font.size.sm, fontWeight: font.weight.medium, whiteSpace: 'nowrap', ...tabular, ...((isPaused || failed) ? { position: 'absolute', width: '1px', height: '1px', overflow: 'hidden', clip: 'rect(0 0 0 0)' } : { minWidth: narrow ? '0' : '50px' }) }}>
+          {narrow ? String(shown) : stepsText(shown)}
         </span>
         {countTipOn && stepTip && (
           <span role="tooltip" data-testid="count-tip" style={{
@@ -144,12 +152,6 @@ export default function RecordingToolbar({
         </ToolBtn>
       )}
 
-      {hasComparisons && (
-        <ToolBtn icon onClick={onExportReport} label="Report: export the Figma comparison report as PDF">
-          <Icon name="report" />
-        </ToolBtn>
-      )}
-
       <Sep />
 
       <div ref={menuRef} style={{ position: 'relative', display: 'inline-flex' }}>
@@ -170,7 +172,7 @@ export default function RecordingToolbar({
                 it and the menu covered a seventh of the window (review, 2026-12-15). */}
             {items.map(item => {
               const active = item.kind === activeCheckKind || (item.kind === 'figma' && isInspecting) || (item.kind === 'network' && isNetworkPanelOpen);
-              // Without a Figma file the entry is plainly not available: it is the last one,
+              // Without a Figma token the entry is plainly not available: it is the last one,
               // greyed, and its line says why.
               const off = item.off;
               const glyph = MENU_GLYPH[item.kind] || '•'; // a kind without its glyph must not take the toolbar down
@@ -200,6 +202,11 @@ export default function RecordingToolbar({
             <div role="separator" style={{ height: '1px', background: chrome.border, margin: '4px 4px', flexShrink: 0, order: menuUp ? -1 : 0 }} />
             <div data-testid="menu-hint" aria-live="polite" style={{ order: menuUp ? -2 : 0, minHeight: '32px', padding: '3px 8px 4px', fontSize: font.size.xs, color: chrome.muted, lineHeight: 1.4 }}>
               {(items.find(i => i.kind === hinted) || {}).hint || `Or hold ${isMac ? 'Option (⌥)' : 'Alt'} and click anything on the page to check it.`}
+              {/* The greyed Figma entry says why, and this is the way there (review of 2026-12-21:
+                  the reason named "the project's settings" and nothing led to them). */}
+              {onOpenProjectSettings && (items.find(i => i.kind === hinted) || {}).off && hinted === 'figma' && (
+                <> <MenuLink data-testid="menu-figma-token" onClick={() => { setMenuOpen(false); onOpenProjectSettings(); }} title="Opens this project's settings on the dashboard (new tab)">Add the token ↗</MenuLink></>
+              )}
             </div>
             <div style={{ display: 'flex', alignItems: 'center', gap: '12px', padding: '2px 8px 5px', fontSize: font.size.xs }}>
               {onOpenSession && <MenuLink onClick={() => { setMenuOpen(false); onOpenSession(); }} title="Open this test in the dashboard to see every step saved so far (new tab)">View steps</MenuLink>}

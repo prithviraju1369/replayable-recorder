@@ -13,6 +13,7 @@ import PageHealthPanel from './components/PageHealthPanel';
 import LooksPanel from './components/LooksPanel';
 import AccessibilityPanel from './components/AccessibilityPanel';
 import CheckPromptBar from './components/CheckPromptBar';
+import DesignRoundBar from './components/DesignRoundBar';
 import DraggableDock from './components/DraggableDock';
 import ToolbarNotice from './components/ToolbarNotice';
 import { valuesCardKey } from './components/cardKit.js';
@@ -49,21 +50,13 @@ const DEFAULT_STATE = {
   looks: null,
   a11y: null,
   networkUntrackedCount: 0,
-  // Inspector panel state
-  figmaNodes: [],
-  mappedElements: {},
-  activeNodeId: null,
-  comparisonResult: null,
-  figmaBrowserState: null,
+  // Design checks panel
   figmaConnected: false,
-  childMatches: null,
-  childStats: null,
-  childLoading: false,
-  childImages: {},
-  comparisonResults: {},
+  design: null,
+  designRound: null,
+  designNow: {},
   savedChecks: [],
   activeInspectorTab: 'figma',
-  compareGroups: null,
   syncError: null,
   syncAuthError: false,
   canUndo: false,
@@ -101,7 +94,6 @@ export function renderOverlay(handlers, state) {
           isInspecting={s.isInspecting}
           isNetworkPanelOpen={s.isNetworkPanelOpen}
           figmaConnected={s.figmaConnected}
-          hasComparisons={Object.keys(s.comparisonResults || {}).length > 0}
           syncError={s.syncError}
           syncReason={s.syncReason}
           syncAuthError={s.syncAuthError}
@@ -117,7 +109,7 @@ export function renderOverlay(handlers, state) {
           inserting={!!s.insertInfo}
           onAddCheck={handlers.onAddCheck}
           onOpenGuide={handlers.onOpenGuide}
-          onExportReport={handlers.onExportReport}
+          onOpenProjectSettings={handlers.onOpenProjectSettings}
           onHandlePointerDown={onHandlePointerDown}
           onHandleDoubleClick={onHandleDoubleClick}
         />
@@ -131,8 +123,10 @@ export function renderOverlay(handlers, state) {
         {s.insertInfo && <ToolbarNotice tone="accent" text={insertLine(s.insertInfo)} />}
         {s.notice && <ToolbarNotice text={s.notice} onDismiss={handlers.onDismissNotice} />}
 
+        {s.designRound && <DesignRoundBar round={s.designRound} onNext={handlers.onDesignNext} onSkip={handlers.onDesignSkip} onWider={handlers.onDesignWider} onWiderPreview={handlers.onDesignWiderPreview} onCancel={handlers.onDesignCancel} />}
+
         {/* The "Element has…" panel says what to do while it is open; the bar comes back after. */}
-        {s.activeCheck && !s.elementHas && !s.a11y && !s.remember && !s.list && !s.pageHealth && !s.looks && !s.pageCard && (
+        {s.activeCheck && !s.designRound && !s.elementHas && !s.a11y && !s.remember && !s.list && !s.pageHealth && !s.looks && !s.pageCard && (
           <CheckPromptBar
             key={s.activeCheck.kind}
             activeCheck={s.activeCheck}
@@ -377,32 +371,20 @@ export function renderOverlay(handlers, state) {
       {s.isInspecting && (
         <div style={{ pointerEvents: 'auto' }}>
           <InspectorPanel
-            figmaNodes={s.figmaNodes}
-            mappedElements={s.mappedElements}
-            activeNodeId={s.activeNodeId}
-            comparisonResult={s.comparisonResult}
-            figmaBrowserState={s.figmaBrowserState}
             figmaConnected={s.figmaConnected}
-            childMatches={s.childMatches}
-            childStats={s.childStats}
-            childLoading={s.childLoading}
-            childImages={s.childImages}
-            comparisonResults={s.comparisonResults}
+            design={s.design}
             savedChecks={s.savedChecks}
+            designNow={s.designNow}
             activeInspectorTab={s.activeInspectorTab}
-            onSelectNode={handlers.onSelectNode}
-            onStartElementPick={handlers.onStartElementPick}
-            onRemoveMapping={handlers.onRemoveMapping}
             onOpenProjectSettings={handlers.onOpenProjectSettings}
             onRecheckFigma={handlers.onRecheckFigma}
-            onScrollToElement={handlers.onScrollToElement}
-            onChildStartPick={handlers.onChildStartPick}
-            onDeleteNode={handlers.onDeleteNode}
-            onDeleteChild={handlers.onDeleteChild}
+            onDesignLink={handlers.onDesignLink}
+            onDesignPage={handlers.onDesignPage}
+            onDesignTick={handlers.onDesignTick}
+            onDesignOpenRow={handlers.onDesignOpenRow}
+            onDesignStart={handlers.onDesignStart}
             onSetInspectorTab={handlers.onSetInspectorTab}
             onDeleteSavedCheck={handlers.onDeleteSavedCheck}
-            compareGroups={s.compareGroups}
-            onSetCompareGroups={handlers.onSetCompareGroups}
             onClose={handlers.onCloseInspector}
           />
         </div>

@@ -178,45 +178,75 @@ function stubFigma(node) {
 }
 const visual = (vcd) => act({ action_type: 'visual-check', visual_check_data: { figmaNodeId: '1:2', ...vcd } });
 
-describe('design check (false pass: it could never fail in a browser run)', () => {
-  test('a mismatch fails the step, in the result shape the runner reports', async () => {
+describe('design check: a report of what differs from the Figma design', () => {
+  const RED = 'color: rgb(255, 0, 0); font-family: Inter; font-size: 16px; font-weight: 400; font-style: normal; text-transform: none; line-height: 24px; text-align: left';
+  test('a difference is a warning on a step that passed, with every compared thing in the report', async () => {
     stubFigma(figmaText());
-    document.body.innerHTML = '<p id="t" style="color: rgb(0, 0, 255); font-family: Inter; font-size: 16px; font-weight: 400; font-style: normal; text-transform: none; line-height: 24px; text-align: left">Hi</p>';
-    const r = await executeStep(visual({ elementSelector: '#t' }), { projectId: 'p1' });
-    assert.equal(r.ok, false); assert.equal(r.error, 'Visual check did not match the Figma design');
+    document.body.innerHTML = `<p id="t" style="${RED.replace('rgb(255, 0, 0)', 'rgb(0, 0, 255)')}">Hi</p>`;
+    const r = await executeStep(visual({ elementSelector: '#t', figmaNodeName: 'Price' }), { projectId: 'p1' });
+    assert.equal(r.ok, true); assert.equal(r.warned, true);
+    assert.equal(r.warning, '1 difference from the design “Price”: text colour is #0000FF on the page and #FF0000 in Figma');
     const vc = r.visualComparison;
-    assert.deepEqual(Object.keys(vc).sort(), ['informationalProperties', 'matchScore', 'mismatches', 'passed', 'propertiesCompared', 'scoredProperties']);
-    assert.deepEqual(vc.mismatches, [{ property: 'color', expected: 'rgba(255, 0, 0, 1.00)', actual: 'rgba(0, 0, 255, 1.00)', ignored: false }]);
+    assert.equal(vc.kind, 'design'); assert.equal(vc.verdict, 'different'); assert.equal(vc.differences, 1); assert.equal(vc.partsCompared, 1);
+    assert.deepEqual(vc.mismatches, [{ property: 'color', expected: 'rgba(255, 0, 0, 1.00)', actual: 'rgba(0, 0, 255, 1.00)' }]);
     assert.ok(vc.propertiesCompared.includes('fontSize')); assert.equal(vc.passed, false);
+    assert.deepEqual(vc.parts[0].rows.find(x => x.property === 'color'), { thing: 'color', property: 'color', expected: 'rgba(255, 0, 0, 1.00)', actual: 'rgba(0, 0, 255, 1.00)', match: false });
+    assert.equal('locatorLog' in vc, false, 'the lookup is the step\'s, not part of the comparison');
     assert.equal(r.selectorUsed, '#t'); assert.equal(r.locatorLog.index, 1);
   });
-  test('a matching element passes; informational layout differences do not fail it', async () => {
+  test('a page that matches passes with no warning; size is not compared unless it is ticked', async () => {
     stubFigma(figmaText({}, { absoluteBoundingBox: { width: 300, height: 20 } }));
-    document.body.innerHTML = '<p id="t" style="color: rgb(255, 0, 0); font-family: Inter; font-size: 16px; font-weight: 400; font-style: normal; text-transform: none; line-height: 24px; text-align: left">Hi</p>';
+    document.body.innerHTML = `<p id="t" style="${RED}">Hi</p>`;
     const r = await executeStep(visual({ elementSelector: '#t' }), { projectId: 'p1' });
-    assert.equal(r.ok, true); assert.equal(r.visualComparison.matchScore, 100);
-    assert.deepEqual(r.visualComparison.mismatches.map(m => [m.property, m.ignored]), [['width', true]]);
+    assert.equal(r.ok, true); assert.equal(r.warned, undefined);
+    assert.equal(r.visualComparison.verdict, 'same'); assert.equal(r.visualComparison.matchScore, 100);
+    assert.deepEqual(r.visualComparison.mismatches, []);
   });
-  test('line-height: normal against a design line height is a reported mismatch, not a NaN match', async () => {
+  test('line-height: normal against a design line height is a reported difference, not a NaN match', async () => {
     stubFigma(figmaText());
-    document.body.innerHTML = '<p id="t" style="color: rgb(255, 0, 0); font-family: Inter; font-size: 16px; font-weight: 400; font-style: normal; text-transform: none; text-align: left">Hi</p>';
+    document.body.innerHTML = `<p id="t" style="${RED.replace(' line-height: 24px;', '')}">Hi</p>`;
     const r = await executeStep(visual({ elementSelector: '#t' }), { projectId: 'p1' });
-    assert.equal(r.ok, false);
-    assert.deepEqual(r.visualComparison.mismatches.filter(m => !m.ignored), [{ property: 'lineHeight', expected: '24', actual: 'normal', ignored: false }]);
+    assert.equal(r.warned, true);
+    assert.deepEqual(r.visualComparison.mismatches, [{ property: 'lineHeight', expected: '24', actual: 'normal' }]);
     // …unless the design leaves the line height to the font as well.
     stubFigma(figmaText({ lineHeightUnit: 'INTRINSIC_%' }));
-    assert.equal((await executeStep(visual({ elementSelector: '#t' }), { projectId: 'p1' })).ok, true);
+    assert.equal((await executeStep(visual({ elementSelector: '#t' }), { projectId: 'p1' })).visualComparison.verdict, 'same');
   });
   test('uses the recorded chain, waits for the element, and refuses a lookalike by its recorded text', async () => {
     stubFigma(figmaText());
     document.body.innerHTML = '<p class="t">Other</p>';
-    setTimeout(() => { document.body.innerHTML = '<p class="t" data-testid="price" style="color: rgb(255, 0, 0); font-family: Inter; font-size: 16px; font-weight: 400; font-style: normal; text-transform: none; line-height: 24px; text-align: left">Total</p>'; }, 300);
+    setTimeout(() => { document.body.innerHTML = `<p class="t" data-testid="price" style="${RED}">Total</p>`; }, 300);
     const ok = await executeStep(visual({ elementSelector: '[data-testid="price"]', elementSelectors: ['[data-testid="price"]', 'p.t'], elementText: 'Total' }), { projectId: 'p1' });
     assert.equal(ok.ok, true); assert.equal(ok.locatorLog.healGrace.accepted, 'primary');
     const wrong = await executeStep(visual({ elementSelector: 'p.t', elementText: 'Subtotal' }), { projectId: 'p1' });
     assert.equal(wrong.ok, false); assert.match(wrong.error, /^The design check found something other than what was recorded: it read “Subtotal” then and reads “Total” now/);
     const missing = await executeStep(visual({ elementSelector: '#nope' }), { projectId: 'p1', visualTimeoutMs: 250 });
-    assert.equal(missing.ok, false); assert.deepEqual(missing.visualComparison.mismatches, [{ property: 'element', expected: '#nope', actual: 'not found' }]);
+    assert.equal(missing.ok, false); assert.equal(missing.visualComparison.verdict, 'missing');
+    assert.deepEqual(missing.visualComparison.mismatches, [{ property: 'element', expected: '#nope', actual: 'not found' }]);
+  });
+  test('several parts of the page against one design: each has its rows, one switched off is left out, one that is gone fails the step', async () => {
+    stubFigma(figmaText());
+    document.body.innerHTML = `<p id="a" style="${RED}">A</p><p id="b" style="${RED.replace('16px', '14px')}">B</p><p id="c" style="${RED.replace('rgb(255, 0, 0)', 'rgb(0, 0, 0)')}">C</p>`;
+    const part = (id, more = {}) => ({ key: id, elementSelector: `#${id}`, elementSelectors: [`#${id}`], elementLabel: `part ${id}`, ...more });
+    const r = await executeStep(visual({ figmaFileKey: 'FILE9', figmaNodeName: 'Label', parts: [part('a'), part('b'), part('c', { off: true })], elementSelector: '#a' }), { projectId: 'p1' });
+    assert.equal(r.ok, true); assert.equal(r.warned, true);
+    const vc = r.visualComparison;
+    assert.deepEqual(vc.parts.map(p => [p.key, p.off === true, p.found, p.differences]), [['a', false, true, 0], ['b', false, true, 1], ['c', true, undefined, undefined]]);
+    assert.equal(vc.partsOff, 1); assert.equal(vc.differences, 1); assert.equal(vc.design.fileKey, 'FILE9');
+    assert.equal(r.warning, '1 difference from the design “Label”: font size is 14 on the page and 16 in Figma (part b)');
+    const gone = await executeStep(visual({ parts: [part('a'), part('zz')] }), { projectId: 'p1', visualTimeoutMs: 250 });
+    assert.equal(gone.ok, false); assert.equal(gone.visualComparison.verdict, 'missing');
+    assert.match(gone.error, /^Part zz was not found on the page/);
+  });
+  test('Figma could not be read: nothing is compared, the step says why and does not fail the test', async () => {
+    const before = FigmaService.getNodeData;
+    FigmaService.getNodeData = async () => { throw Object.assign(new Error('Figma refused the token saved on this project.'), { code: 'FIGMA_TOKEN_REFUSED' }); };
+    try {
+      document.body.innerHTML = `<p id="t" style="${RED}">Hi</p>`;
+      const r = await executeStep(visual({ elementSelector: '#t' }), { projectId: 'p1' });
+      assert.equal(r.ok, true); assert.equal(r.warned, true); assert.equal(r.warning, 'Figma refused the token saved on this project.');
+      assert.equal(r.visualComparison.verdict, 'not-compared'); assert.equal(r.visualComparison.notCompared.code, 'refused');
+    } finally { FigmaService.getNodeData = before; }
   });
 });
 
