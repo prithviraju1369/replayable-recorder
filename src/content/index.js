@@ -1262,6 +1262,18 @@ async function startRecording(projectId, title, insert = null) {
 // token itself never reaches the extension: every Figma read goes through the platform,
 // which uses the project's own. WHICH file is not the project's business any more: it is
 // the link the person pastes when a design check is added.
+// A person told "this project has no Figma token" goes to the dashboard, saves one and
+// comes back to this tab: the greyed menu entry must be usable then, without a page load
+// (third review, 2026-12-21: "token saved, menu still greyed"). Asked only while the
+// answer was no, at most once in five seconds, and silently.
+let figmaRecheckAt = 0;
+async function recheckFigmaOnReturn() {
+  if (document.hidden || !recorder || uiState.figmaConnected || !currentProjectId) return;
+  if (Date.now() - figmaRecheckAt < 5000) return;
+  figmaRecheckAt = Date.now();
+  if (await loadProjectFigma(currentProjectId)) updateUI();
+}
+
 async function loadProjectFigma(projectId) {
   figmaConfig = null;
   uiState.figmaConnected = false;
@@ -4029,8 +4041,8 @@ const whenShown = () => (document.prerendering ? new Promise(resolve => document
 const restoreSettled = IS_TOP_FRAME ? whenShown().then(() => announceActive({ onLoad: true })).then(() => restoreIfRecording()).catch(() => {}) : Promise.resolve();
 if (IS_TOP_FRAME) {
   // Coming back to an earlier tab of the recording (or to its window).
-  document.addEventListener('visibilitychange', () => { announceActive(); });
-  window.addEventListener('focus', () => { announceActive(); });
+  document.addEventListener('visibilitychange', () => { announceActive(); recheckFigmaOnReturn(); });
+  window.addEventListener('focus', () => { announceActive(); recheckFigmaOnReturn(); });
 } else {
   startFrameSide();
 }

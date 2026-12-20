@@ -908,8 +908,9 @@ export function createBrowserRunner(deps) {
     const missing = (vc.parts || []).filter(p => !p.off && p.found === false);
     if (!missing.length || missing.some(p => p.reason)) return null;   // "another element now" is a finding at any width
     const { want, got } = windowShort;
-    const what = String(r.error || 'A part of the page was not found').replace(/[.\s]+$/, '');
-    const message = `The window could not be made ${want.width} × ${want.height} in your own browser${got ? ` (the page area is ${got.width} wide)` : ''}. ${what}, which a page that wide may not show, so this design was not compared. Run the test on a computer or in the cloud for the exact size.`;
+    // Only what was not found: "so it could not be compared with the design …" is said by this sentence's own end.
+    const what = String(r.error || 'A part of the page was not found').replace(/, so it could not be compared.*$/s, '').replace(/[.\s]+$/, '');
+    const message = `The window could not be made ${want.width} × ${want.height} in your own browser${got ? ` (the page area is ${got.width} wide)` : ''}. ${what}: it may only be shown on a narrower page. So this design was not compared. Run the test on a computer or in the cloud for the exact size.`;
     return { ok: true, warned: true, warning: message, selectorUsed: r.selectorUsed ?? null, locatorLog: r.locatorLog ?? null, visualComparison: { ...vc, verdict: 'not-compared', errorMessage: message, notCompared: { code: 'window-size', message } } };
   }
   async function browserStep(action, tabId) {

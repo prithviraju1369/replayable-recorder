@@ -211,7 +211,7 @@ export default function InspectorPanel({
                 ) : d.page ? <span style={{ fontSize: font.size.sm, color: light.muted }}>· page “{d.page.name}”</span> : null}
               </div>
               <div style={{ padding: '8px 12px 4px', fontSize: font.size.sm, color: light.muted, lineHeight: 1.45 }}>
-                {d.rows.length === 0 ? 'Nothing to compare was found at this link. Paste the link to a frame.' : 'Tick what this test should compare. Open a design to tick what is inside it.'}
+                {d.rows.length === 0 ? 'Nothing to compare was found at this link. Paste the link to a frame.' : 'Tick what this test should compare. The arrow beside a design opens what is inside it.'}
               </div>
               <div data-no-drag data-qa-design-list style={{ flex: 1, minHeight: '80px', overflowY: 'auto', padding: '0 6px 8px' }}>
                 {d.rows.map(row => (

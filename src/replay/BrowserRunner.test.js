@@ -204,7 +204,7 @@ test('a window that could not be made a phone\'s width: a design part not on the
   const menu = env.results[1];
   assert.equal(menu.visualComparison.verdict, 'not-compared');
   assert.equal(menu.visualComparison.notCompared.code, 'window-size');
-  assert.match(menu.errorMessage, /^The window could not be made 390 × 844 in your own browser\. The button “Menu” was not found on the page.*so this design was not compared\. Run the test on a computer or in the cloud/);
+  assert.match(menu.errorMessage, /^The window could not be made 390 × 844 in your own browser\. The button “Menu” was not found on the page: it may only be shown on a narrower page\. So this design was not compared\. Run the test on a computer or in the cloud/);
   assert.equal(env.results[2].errorMessage, 'The card is a different element now');
   // With no window step before it, a missing part fails as it did.
   seq = 0;
