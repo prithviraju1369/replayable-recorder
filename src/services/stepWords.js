@@ -576,7 +576,7 @@ export function elementRuleWords(r = {}) {
   if (typeof r.says === 'string' && r.says.trim() && r.saysFor === ruleSignature(r)) return clip(r.says.trim(), 80);
   const label = (n) => { const m = { id: 'Id', href: 'Link', role: 'Role', title: 'Title', alt: 'Alt text', name: 'Name', type: 'Type', placeholder: 'Placeholder', value: 'Value', src: 'Image address', for: 'Label for', tabindex: 'Tab order' }[n]; if (m) return m; if (/^data-/.test(String(n))) return String(n); const b = String(n || '').replace(/^aria-/, '').replace(/[-_]+/g, ' ').trim(); return b ? b.charAt(0).toUpperCase() + b.slice(1) : String(n || ''); };
   const shown = (n, v) => (/^aria-/.test(String(n)) && (v === 'true' || v === 'false') ? (v === 'true' ? 'yes' : 'no') : String(v ?? ''));
-  const states = { enabled: 'can be clicked', disabled: 'cannot be clicked', checked: 'is ticked', unchecked: 'is not ticked', visible: 'is shown', hidden: 'is not shown', focused: 'has keyboard focus', notFocused: 'does not have keyboard focus', inView: 'can be seen without scrolling', notInView: 'cannot be seen without scrolling' };
+  const states = { enabled: 'can be clicked', disabled: 'cannot be clicked', checked: 'is ticked', unchecked: 'is not ticked', visible: 'is shown', hidden: 'is on the page but not shown', focused: 'has keyboard focus', notFocused: 'does not have keyboard focus', inView: 'can be seen without scrolling', notInView: 'cannot be seen without scrolling', present: 'is on the page (shown or hidden)', absent: 'is not on the page at all' };
   if (r.kind === 'class') return r.present === false ? `does not have class “${r.name}”` : `has class “${r.name}”`;
   if (r.kind === 'attribute') return r.op === 'exists' ? `has the attribute “${r.name}”` : r.op === 'notExists' ? `does not have the attribute “${r.name}”` : r.op === 'notEquals' ? `${label(r.name)} is not “${shown(r.name, r.value)}”` : r.op === 'notContains' ? `${label(r.name)} does not contain “${shown(r.name, r.value)}”` : r.op === 'matches' ? `${label(r.name)} matches the pattern ${shown(r.name, r.value)}` : `${label(r.name)} ${r.op === 'contains' ? 'contains' : 'is'} “${shown(r.name, r.value)}”`;
   if (r.kind === 'state') return states[r.name] || String(r.name || '');
@@ -773,6 +773,7 @@ export function exampleWithMarks(example, marks) {
 // "page address contains “/orders”", "page title is “Cart”" (`assert-page`).
 export function pageSentence(spec = {}) {
   if (spec && spec.what === 'text' && typeof spec.like === 'string' && spec.like.trim() !== '') return `a text on the page reads like “${clip(spec.like, 80)}”`;
+  if (spec && spec.what === 'text' && (spec.op === 'present' || spec.op === 'absent')) return `“${clip(spec.value, 80)}” ${spec.op === 'present' ? 'is on the page (shown or hidden)' : 'is not on the page at all'}`;
   if (spec && spec.what === 'text') return `a text on the page ${compareWords(spec.op, spec.value)}`;
   return `${spec && spec.what === 'title' ? 'page title' : spec && spec.part ? `${spec.part} of the page address` : 'page address'} ${compareWords(spec && spec.op, spec && spec.value)}`;
 }

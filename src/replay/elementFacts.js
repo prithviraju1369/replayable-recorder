@@ -37,7 +37,22 @@ export const ATTRIBUTE_OPS = ['equals', 'notEquals', 'contains', 'notContains', 
 export const SIZE_NAMES = ['width', 'height', 'x', 'y'];
 // A property by its name, or one step further into what holds others: dataset.id, validity.valid.
 export const PROPERTY_NAME = /^(?:[A-Za-z][A-Za-z0-9]{0,60}|(?:dataset|style|validity|files|options|selectedOptions|children|classList)\.[A-Za-z0-9_]{1,60})$/;
-export const STATE_NAMES = ['enabled', 'disabled', 'checked', 'unchecked', 'visible', 'hidden', 'focused', 'notFocused', 'inView', 'notInView'];
+export const STATE_NAMES = ['enabled', 'disabled', 'checked', 'unchecked', 'visible', 'hidden', 'focused', 'notFocused', 'inView', 'notInView', 'present', 'absent'];
+// "Is on the page, shown or hidden" (`present`): it was found, and its facts were read.
+// "Is not on the page at all" (`absent`): neither shown nor hidden, no such element. It is the one rule about an
+// element that is not there, so it stands alone in its check, and the engines look for the element with
+// `absentResult` instead of reading its facts. (Desktop app 1.1.51, recorder 1.0.44: backend stepVersions.js.)
+export const absentRule = (r) => !!r && r.kind === 'state' && r.name === 'absent';
+export function absentCheck(rules) {
+  const list = Array.isArray(rules) ? rules : [];
+  if (!list.some(absentRule)) return false;
+  if (list.length > 1) throw new Error('A check that something is not on the page at all cannot check anything else about it. Take the other checks out of this step');
+  return true;
+}
+// `there`: any way of finding it finds something; `shown`: something of that can be seen.
+export function absentResult(rule, { there, shown }) {
+  return { rule, words: ruleWords(rule), passed: !there, actual: !there ? 'it is not there' : shown ? 'it is there, and shown' : 'it is there, but hidden' };
+}
 export const COUNT_OPS = ['equals', 'notEquals', 'gte', 'lte', 'gt', 'lt'];
 // The computed styles a rule may name, and how each reads.
 export const STYLE_NAMES = ['color', 'background-color', 'border-top-color', 'font-size', 'font-weight', 'font-style', 'text-decoration-line', 'text-align', 'opacity'];
@@ -235,7 +250,7 @@ export function attributeValueLabel(name, value) {
   return String(value ?? '');
 }
 
-const STATE_WORDS = { enabled: 'can be clicked', disabled: 'cannot be clicked', checked: 'is ticked', unchecked: 'is not ticked', visible: 'is shown', hidden: 'is hidden', focused: 'has keyboard focus', notFocused: 'does not have keyboard focus', inView: 'can be seen without scrolling', notInView: 'cannot be seen without scrolling' };
+const STATE_WORDS = { enabled: 'can be clicked', disabled: 'cannot be clicked', checked: 'is ticked', unchecked: 'is not ticked', visible: 'is shown', hidden: 'is hidden', focused: 'has keyboard focus', notFocused: 'does not have keyboard focus', inView: 'can be seen without scrolling', notInView: 'cannot be seen without scrolling', present: 'is on the page (shown or hidden)', absent: 'is not on the page at all' };
 const SIZE_WORDS = { width: 'width', height: 'height', x: 'distance from the left', y: 'distance from the top' };
 // What a text or value rule is about: "text", "current value", "chosen option".
 export function valueSubject(rule) {
@@ -321,6 +336,7 @@ export function evaluateElementRule(rule, facts) {
     const now = (name) => {
       if (r.native === true && name === 'enabled') return f.htmlDisabled === false;
       if (r.native === true && name === 'disabled') return f.htmlDisabled === true;
+      if (name === 'present') return true;
       if (name === 'enabled') return f.enabled === true;
       if (name === 'disabled') return f.enabled === false;
       if (name === 'checked') return f.checked === true;
@@ -402,7 +418,7 @@ export function evaluateElementRules(rules, facts) {
 }
 
 // What a missed rule reads like, with what was there instead.
-const STATE_SHOULD = { enabled: 'be clickable', disabled: 'not be clickable', checked: 'be ticked', unchecked: 'not be ticked', visible: 'be shown', hidden: 'be hidden', focused: 'have keyboard focus', notFocused: 'not have keyboard focus', inView: 'be seen without scrolling', notInView: 'not be seen without scrolling' };
+const STATE_SHOULD = { enabled: 'be clickable', disabled: 'not be clickable', checked: 'be ticked', unchecked: 'not be ticked', visible: 'be shown', hidden: 'be hidden', focused: 'have keyboard focus', notFocused: 'not have keyboard focus', inView: 'be seen without scrolling', notInView: 'not be seen without scrolling', present: 'be on the page', absent: 'not be on the page at all' };
 // A rule that says in a person's words what it is about, written by the recorder beside the rule it
 // was made for (`says`, `saysFor`: stepWords.js saidRule). Of a star rating ("shows 3 of 5 stars":
 // the page keeps the rating in a style name or a spoken label) the failure says it in those words,

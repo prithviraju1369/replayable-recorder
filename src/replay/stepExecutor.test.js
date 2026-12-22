@@ -565,6 +565,20 @@ describe('assert-element-has', () => {
     const r = await executeStep(has([{ kind: 'class', name: 'is-active', present: true }], { timeoutMs: 2000 }));
     assert.equal(r.ok, true, r.error);
   });
+  test('is it on the page at all: hidden is there, and only what nothing finds is absent', async () => {
+    document.body.innerHTML = '<button id="cta" data-hidden>Buy</button><div data-qa-extension="true">Toolbar words</div>';
+    const there = (name) => executeStep(has([{ kind: 'state', name }])), text = (op, value) => executeStep({ action_type: 'assert-page', value: JSON.stringify({ what: 'text', op, value }) }, { assertTimeoutMs: 200 });
+    assert.equal((await there('present')).ok, true);
+    assert.equal((await there('absent')).error, 'Button “Buy”: it should not be on the page at all (it is there, but hidden)');
+    assert.equal((await text('present', 'buy')).ok, true);
+    assert.equal((await text('absent', 'Buy')).error, '“Buy” should not be on the page at all (it is there, but hidden)');
+    assert.equal((await text('absent', 'Toolbar words')).ok, true, 'the recorder is not the page');
+    document.body.innerHTML = '';
+    const gone = await there('absent');
+    assert.equal(gone.ok, true, gone.error);
+    assert.equal((await text('absent', 'Buy')).ok, true);
+    assert.equal((await text('present', 'Buy')).ok, false);
+  });
   test('fails with the same sentence the runner writes', async () => {
     document.body.innerHTML = '<button id="cta" class="btn">Buy</button>';
     const r = await executeStep(has([{ kind: 'class', name: 'is-active', present: true }]));

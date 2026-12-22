@@ -185,7 +185,7 @@ test('a thing named by the words the rule expects is said once; "is shown", neve
   assert.equal(elementHasSentence({ target: 'the badge of “Cart”', rules: says('2') }), 'the badge of “Cart” says “2”');
   assert.equal(elementHasSentence({ target: '“Subtotal”', rules: says('$40.00') }), '“Subtotal” says “$40.00”');
   assert.equal(elementHasSentence({ target: 'button “Remove”', rules: [{ kind: 'state', name: 'visible' }] }), 'button “Remove” is shown');
-  assert.equal(elementRuleWords({ kind: 'state', name: 'hidden' }), 'is not shown');
+  assert.equal(elementRuleWords({ kind: 'state', name: 'hidden' }), 'is on the page but not shown');
   // A page that is healthy says what each rule is, up to three.
   assert.equal(healthSentence({ rules: [{ kind: 'errors' }, { kind: 'images' }] }), 'the page is healthy: no errors on the page and every image loaded');
 });
@@ -257,7 +257,7 @@ test('plain sentences say "is shown", never "visible", "hidden" or "element"', (
   assert.equal(sentence3({ action_type: 'assert-element-not-visible', locator_value_1: '#spinner' }), 'Check that something on the page is not shown');
   assert.equal(sentence3({ action_type: 'assert-element-visible', value: 'Thank you for your order!', locator_value_1: '.complete-header' }), 'Check that “Thank you for your order!” is shown', 'the words on it, as the test page says it');
   assert.equal(has3({ target: 'the button “Pay”', rules: [{ kind: 'state', name: 'visible' }] }), 'the button “Pay” is shown');
-  assert.equal(has3({ target: 'the button “Pay”', rules: [{ kind: 'state', name: 'hidden' }] }), 'the button “Pay” is not shown');
+  assert.equal(has3({ target: 'the button “Pay”', rules: [{ kind: 'state', name: 'hidden' }] }), 'the button “Pay” is on the page but not shown');
   assert.equal(has3({ rules: [{ kind: 'state', name: 'visible' }] }), 'something on the page is shown');
   assert.equal(remember3({ name: 'TOTAL' }), 'TOTAL from the text of something on the page');
   const kinds = ['assert-element-visible', 'assert-element-not-visible', 'assert-text-visible', 'assert-text-not-visible', 'assert-element-has', 'spacing-check', 'visual-check', 'remember', 'assert-list', 'assert-page-health', 'assert-looks-same', 'assert-accessible', 'block-start', 'condition', 'element'];

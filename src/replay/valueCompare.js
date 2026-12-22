@@ -476,6 +476,7 @@ export const PAGE_PARTS = ['path', 'host', 'hostname', 'port', 'protocol', 'orig
 export function addressPart(url, part) {
   try { const u = new URL(String(url)); return part === 'path' ? u.pathname : String(u[part] == null ? '' : u[part]); } catch (e) { return ''; }
 }
+export const textThere = (s) => !!s && s.what === 'text' && (s.op === 'present' || s.op === 'absent');
 export function parsePageSpec(value) {
   let spec = value;
   if (typeof value === 'string') {
@@ -483,7 +484,8 @@ export function parsePageSpec(value) {
   }
   // The page's TEXT takes a pattern only: a plain text that should be on the page is the
   // older "Text is on the page" step, which looks for visible text.
-  if (spec && spec.what === 'text' && (spec.op === 'matches' || spec.op === 'notMatches') && collapse(spec.value) !== '') return spec;
+  // Or whether a plain text is on the page at all, hidden parts included (textInPage): `present`, `absent`.
+  if (spec && spec.what === 'text' && (spec.op === 'matches' || spec.op === 'notMatches' || textThere(spec)) && collapse(spec.value) !== '') return spec;
   if (spec && spec.part != null && (spec.what !== 'address' || !PAGE_PARTS.includes(spec.part))) throw new Error('This check names a part of the address that there is not');
   if (spec && (spec.what === 'address' || spec.what === 'title') && (spec.op === 'empty' || spec.op === 'notEmpty')) return spec;
   if (!spec || (spec.what !== 'address' && spec.what !== 'title') || !PAGE_OPS.includes(spec.op) || collapse(spec.value) === '') throw new Error('This check does not say what the page address or title should be');
@@ -492,7 +494,12 @@ export function parsePageSpec(value) {
 // → { passed, actual }: `page` is { url, title } as the browser has them now, and for a
 // check of the page's text `text`: what the page shows (its body's innerText). There
 // `actual` is the part that matched, never the whole page.
+// For `present` and `absent` the engine says what it found: `there` (textInPage) and `shown`.
 export function judgePage(spec, page) {
+  if (textThere(spec)) {
+    const there = !!(page && page.there), shown = !!(page && page.shown);
+    return { passed: there === (spec.op === 'present'), actual: there ? (shown ? 'shown' : 'hidden') : '', note: there ? (shown ? 'it is there, and shown' : 'it is there, but hidden') : 'it is not there' };
+  }
   if (spec.what === 'text') {
     const whole = String((page && page.text) == null ? '' : page.text);
     const r = execPattern(spec.value, collapse(whole.slice(0, PATTERN_TEXT_MAX)));
@@ -513,17 +520,49 @@ export function judgePage(spec, page) {
   const c = compareValue(spec.op, actual, spec.value, { matchCase: spec.matchCase === true });
   return { passed: c.passed, actual, ...(c.note ? { note: c.note } : {}) };
 }
+// Is this text anywhere in the page, shown or hidden? Runs inside the page, so it is self-contained.
+// Letters' case and spaces do not count, as in "The page says…". Text split over inline parts
+// ("<b>Order</b> confirmed") is one text; the words of two blocks never run together into one. Open
+// shadow roots are looked into; scripts, styles and templates are no text of the page. `skip`: a
+// selector of what is not the page's own (the recorder's toolbar).
+export function textInPage(looked) {
+  const small = (s) => String(s == null ? '' : s).toLowerCase();
+  const needle = small(looked && looked.text).replace(/\s+/g, ' ').trim();
+  if (!needle || !document.body) return false;
+  const SKIP = { SCRIPT: 1, STYLE: 1, NOSCRIPT: 1, TEMPLATE: 1 };
+  const parts = [];                       // a text, or the element whose edge it is
+  const walk = (node) => {
+    for (const n of node.childNodes) {
+      if (n.nodeType === 3) { parts.push(n.textContent); continue; }
+      if (n.nodeType !== 1 || SKIP[n.tagName] || (looked.skip && n.matches(looked.skip))) continue;
+      parts.push(n);
+      if (n.tagName === 'INPUT' && /^(submit|button|reset)$/.test(n.type)) parts.push(n.value);
+      if (n.shadowRoot) walk(n.shadowRoot);
+      walk(n);
+      parts.push(n);
+    }
+  };
+  walk(document.body);
+  // The usual answer, without asking the browser about every element.
+  const bare = (s) => small(s).replace(/\s+/g, '');
+  if (!bare(parts.filter(p => typeof p === 'string').join('')).includes(bare(needle))) return false;
+  const edges = new Map();
+  const edge = (el) => { if (!edges.has(el)) edges.set(el, el.tagName !== 'BR' && /^(inline$|contents$)/.test(getComputedStyle(el).display) ? '' : ' '); return edges.get(el); };
+  return small(parts.map(p => (typeof p === 'string' ? p : edge(p))).join('')).replace(/\s+/g, ' ').includes(needle);
+}
 // A pattern made by MARKING the changing part of a text carries `like`: how it reads to a
 // person ("Order #… placed"). Sentences then say that, and never the pattern.
 const readsLike = (s) => s && s.what === 'text' && typeof s.like === 'string' && s.like.trim() !== '';
 export function pageWords(spec) {
   const s = spec || {};
   if (readsLike(s)) return `a text on the page reads like “${clipText(s.like, 80)}”`;
+  if (textThere(s)) return `“${clipText(s.value, 80)}” ${s.op === 'present' ? 'is on the page (shown or hidden)' : 'is not on the page at all'}`;
   if (s.what === 'text') return `a text on the page ${opWords(s.op, s.value)}`;
   return `${s.what === 'title' ? 'page title' : s.part ? `${s.part} of the page address` : 'page address'} ${opWords(s.op, s.value)}`;
 }
 export function pageFailureMessage(spec, judged) {
   if (readsLike(spec)) return `A text on the page should read like “${clipText(spec.like, 80)}” (${/^the pattern /.test(judged.note || '') ? judged.note : 'nothing the page shows does'})`;
+  if (textThere(spec)) return `“${clipText(spec.value, 200)}” should ${spec.op === 'present' ? 'be on the page, shown or hidden' : 'not be on the page at all'} (${judged.note})`;
   if (spec.what === 'text') return `A text on the page ${opShould(spec.op, spec.value)} (${judged.note || 'nothing the page shows does'})`;
   const subject = spec.what === 'title' ? 'The page title' : spec.part ? `The ${spec.part} of the page address` : 'The page address';
   return `${subject} ${opShould(spec.op, spec.value)} (${judged.note || (judged.actual === '' ? 'it is empty' : `it is “${clipText(judged.actual, 200)}”`)})`;

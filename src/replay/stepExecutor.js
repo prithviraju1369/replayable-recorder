@@ -18,8 +18,8 @@ import { queryDeep, allElementsDeep, textSample } from '../selectors/shadowQuery
 import { onlyIfShown, notShownResult, ONLY_IF_SHOWN_MS } from './onlyIfShown.js';
 import { parseA11ySpec, axeOptions, summarizeAxe, judgeA11y, a11yFailureMessage, a11yWarningMessage, framesPassedBy } from './a11yCheck.js';
 import { ensureAxe, axeContext, EXTENSION_EXCLUDE, EXTENSION_PARTS } from './axeLoader.js';
-import { readElementFacts, parseElementSpec, factOptionsOf, evaluateElementRules, elementFailureMessage, ELEMENT_HAS_TIMEOUT_MS, parseRememberSpec, rememberFrom, rememberFailureMessage } from './elementFacts.js';
-import { parsePageSpec, judgePage, pageFailureMessage, compareValue, parseNumber, evalNumberExpression } from './valueCompare.js';
+import { readElementFacts, parseElementSpec, factOptionsOf, evaluateElementRules, absentCheck, absentResult, elementFailureMessage, ELEMENT_HAS_TIMEOUT_MS, parseRememberSpec, rememberFrom, rememberFailureMessage } from './elementFacts.js';
+import { parsePageSpec, judgePage, textInPage, textThere, pageFailureMessage, compareValue, parseNumber, evalNumberExpression } from './valueCompare.js';
 import { parseConditionSpec, conditionHolds, conditionWords, lastRoundWarning, judgeValueCondition, CONDITION_WAIT_MS } from './conditions.js';
 import { readPageHealth, parseHealthSpec, healthReadOptions, needsErrors, needsLoad, evaluateHealthRules, healthFailureMessage, healthWarningMessage, HEALTH_LOAD_WAIT_MS } from './pageHealth.js';
 import { readListItems, parseListSpec, listReadOptions, listPageLimit, sameItems, evaluateListRules, listFailureMessage, listSummary, listIsEach, eachLabel, LIST_TIMEOUT_MS, LIST_PAGE_WAIT_MS, LIST_MAX_ITEMS } from './listCheck.js';
@@ -1285,6 +1285,26 @@ export async function executeStep(action, ctx = {}) {
       // check's time runs out.
       case 'assert-element-has': {
         const spec = parseElementSpec(action.value);
+        // "Is not on the page at all": the runner's assertAbsent. No way of finding it finds anything,
+        // shown or hidden.
+        if (absentCheck(spec.rules)) {
+          const locators = locatorsOf(action);
+          if (!locators.length) throw new Error('This step does not say what to look for on the page. Record the step again.');
+          const startedAt = Date.now();
+          let outcomes = [], shown = false;
+          const probe = () => {
+            const found = locators.map(selector => { try { return queryAllStrict(selector).filter(el => !el.closest || !el.closest(EXTENSION_UI)); } catch { return null; } });
+            outcomes = found.map(all => (!all ? { outcome: 'invalid' } : { outcome: !all.length ? 'not-found' : all.some(isVisible) ? 'mismatch' : 'hidden', matches: all.length }));
+            if (!found.some(Boolean)) throw Object.assign(new Error(`The test's ways to find this cannot be read, so it could not be checked that it is not there. Record the step again.`), { locatorLog: buildLocatorLog(locators, -1, outcomes, startedAt) });
+            shown = outcomes.some(o => o.outcome === 'mismatch');
+            return found.some(all => all && all.length > 0);
+          };
+          const gone = await waitStableAbsence(probe, { timeoutMs: Math.max(2 * ABSENCE_STABLE_MS, Number.isFinite(Number(spec.timeoutMs)) ? Number(spec.timeoutMs) : NEG_ASSERT_TIMEOUT_MS) });
+          const results = [absentResult(spec.rules[0], { there: !gone, shown })];
+          const locatorLog = buildLocatorLog(locators, -1, outcomes, startedAt), visualComparison = { kind: 'element', target: spec.target || null, results };
+          if (!gone) throw Object.assign(new Error(elementFailureMessage(spec.target, results)), { locatorLog, details: visualComparison });
+          return { ok: true, selectorUsed: null, locatorLog, visualComparison };
+        }
         const { el, selectorUsed, locatorLog } = await findElement(action, ASSERT_TIMEOUT_MS, { state: 'attached' });
         const factOptions = factOptionsOf(spec.rules);
         const timeoutMs = Number.isFinite(Number(spec.timeoutMs)) ? Number(spec.timeoutMs) : ELEMENT_HAS_TIMEOUT_MS;
@@ -1357,6 +1377,15 @@ export async function executeStep(action, ctx = {}) {
       // navigations). A pattern for the page's TEXT is answered here, where the text is.
       case 'assert-page': {
         const spec = parsePageSpec(action.value);
+        // A text that is on the page, or not at all, hidden parts included (the runner's assertPage).
+        if (textThere(spec)) {
+          const look = () => textInPage({ text: spec.value, skip: EXTENSION_UI });
+          const there = spec.op === 'absent' ? !await waitStableAbsence(look) : !!await pollUntil(look, ctx?.assertTimeoutMs ?? ASSERT_TIMEOUT_MS);
+          const judged = judgePage(spec, { there, shown: there && findVisibleText(spec.value) !== null });
+          const details = { kind: 'page', what: spec.what, op: spec.op, expected: spec.value, actual: judged.actual };
+          if (!judged.passed) throw Object.assign(new Error(pageFailureMessage(spec, judged)), { details });
+          return { ok: true, selectorUsed: null, visualComparison: details };
+        }
         const deadline = Date.now() + (ctx?.assertTimeoutMs ?? ASSERT_TIMEOUT_MS);
         for (;;) {
           const judged = judgePage(spec, { url: window.location.href, title: document.title, ...(spec.what === 'text' ? { text: document.body ? (document.body.innerText ?? document.body.textContent ?? '') : '' } : {}) });
