@@ -180,3 +180,17 @@ test('a card stays where it opened: it only grows downward, and moves only to st
   noteCardOpen(false, 9000);
   assert.equal(placeOfOpenCard(9000 + 1000), null);
 });
+
+test('a card that grows stops above the recorder\'s toolbar, never behind it', async () => {
+  const { onScreen } = await import('./cardKit.js');
+  const view = { width: 1280, height: 900 }, bar = { left: 437, top: 852, right: 843, bottom: 894 };
+  const grown = onScreen({ left: 360, top: 372 }, 300, view, [bar]);
+  assert.equal(grown.top, 372);
+  assert.ok(grown.top + grown.maxHeight < bar.top);
+  // Low on the page: moved up as far as its buttons need, and still clear of the toolbar.
+  const low = onScreen({ left: 360, top: 800 }, 300, view, [bar]);
+  assert.ok(low.top + low.maxHeight < bar.top && low.maxHeight >= 180);
+  // Beside the toolbar, or with the toolbar at the top of the window: to the window's edge, as before.
+  assert.deepEqual(onScreen({ left: 900, top: 372 }, 300, view, [bar]), onScreen({ left: 900, top: 372 }, 300, view));
+  assert.deepEqual(onScreen({ left: 360, top: 372 }, 300, view, [{ left: 437, top: 10, right: 843, bottom: 52 }]), onScreen({ left: 360, top: 372 }, 300, view));
+});

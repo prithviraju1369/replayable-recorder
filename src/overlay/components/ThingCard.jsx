@@ -5,6 +5,7 @@ import { fillRemembered } from '../../recorder/remember.js';
 import Icon from './Icons.jsx';
 import CardMove from './CardMove.jsx';
 import PartList from './PartList.jsx';
+import HtmlLine from './HtmlLine.jsx';
 import { useCardPlace, cardStyle, cardHead, cardBody, cardFoot, cardWarn, subjectStyle, rowStyle, hintStyle, linkStyle, noteStyle, checkboxStyle, inputStyle, primaryButton, secondaryButton, nowStyle } from './cardKit.js';
 
 // "Something on the page", one thing: the card beside what was clicked. Its name in the
@@ -28,7 +29,7 @@ export default function ThingCard({ anchor, avoid = [], item = null, controls = 
   const rules = useMemo(() => rows.filter(o => ticked[o.id]).map(o => o.rule), [rows, ticked]);
   const liveOf = (rule) => evaluateElementRule(typeof rule.value === 'string' && rule.value.includes('{{') ? { ...rule, value: fillRemembered(rule.value, remembered) } : rule, facts);
   const notNow = rules.filter(r => { const l = liveOf(r); return l && !l.passed; }).length;
-  const [cardRef, place, drag] = useCardPlace(anchor, 170 + rows.length * 36, avoid, controls, item);
+  const [cardRef, place, drag] = useCardPlace(anchor, 188 + rows.length * 36, avoid, controls, item);
 
   return (
     <div ref={cardRef} data-qa-extension="true" style={{ ...cardStyle, ...place }} role="dialog" aria-label="Check this: what should be true of it">
@@ -37,6 +38,7 @@ export default function ThingCard({ anchor, avoid = [], item = null, controls = 
         <div style={{ minWidth: 0 }}>
           <div style={hintStyle}>{selected === 0 ? 'You clicked' : 'You chose'}</div>
           <div data-testid="clicked-subject" style={subjectStyle}>{subject || 'this part of the page'}</div>
+          <HtmlLine html={levels?.[selected]?.html} />
         </div>
         <button type="button" onClick={onClose} title="Close without adding" aria-label="Close" style={chromeIconBtn()}><Icon name="close" /></button>
       </div>

@@ -6,6 +6,7 @@ import { parseCompareSpec, judgeCompare, compareWords, detectCompareKind } from 
 import { patternFromMarks, exampleWithMarks } from '../../services/stepWords.js';
 import Icon from './Icons.jsx';
 import CardMove from './CardMove.jsx';
+import HtmlLine from './HtmlLine.jsx';
 import { MORE_PAGES_LINE } from '../../recorder/pageSigns.js';
 import { useCardPlace, tickedRules, cardStyle, cardHead, cardBody, cardFoot, cardWarn, subjectStyle, rowStyle, hintStyle, linkStyle, noteStyle, checkboxStyle, inputStyle, primaryButton, secondaryButton, nowStyle } from './cardKit.js';
 
@@ -46,7 +47,7 @@ export function kindsSaid(kinds = []) {
   return { word: 'value', mixed, odd };
 }
 
-export default function ValuesCard({ anchor, avoid = [], item = null, controls = [], kinds = [], paged = false, joined = false, fromRow = null, candidates, selected, facts, picked = [], pickedCount = 2, other = null, pickingOther = false, dateOrder = 'mdy', onSelect, onHover, onLabel = () => {}, onPickOther = () => {}, onClearOther = () => {}, onBack = null, onAdd, onClose }) {
+export default function ValuesCard({ anchor, avoid = [], item = null, controls = [], kinds = [], paged = false, joined = false, fromRow = null, html = '', candidates, selected, facts, picked = [], pickedCount = 2, other = null, pickingOther = false, dateOrder = 'mdy', onSelect, onHover, onLabel = () => {}, onPickOther = () => {}, onClearOther = () => {}, onBack = null, onAdd, onClose }) {
   const line = candidates[selected] || {};
   const each = !!line.each;
   const said = kindsSaid(kinds);
@@ -129,7 +130,7 @@ export default function ValuesCard({ anchor, avoid = [], item = null, controls =
   const compare = other && partRead != null ? { against: 'other', name: '', part, op: 'equals', plus: 0 } : null;
   const notNow = rules.filter(r => { const l = liveOf(r); return l && !l.passed; }).length + (compare && compareLive && !compareLive.passed ? 1 : 0);
   const toCheck = rules.length + (compare ? 1 : 0);
-  const [cardRef, place, drag] = useCardPlace(anchor, 270 + offered.length * 36 + (each ? picked.length * 30 : 0), avoid, controls, item);
+  const [cardRef, place, drag] = useCardPlace(anchor, 288 + offered.length * 36 + (each ? picked.length * 30 : 0), avoid, controls, item);
   // One heading: what was clicked, then what the check will look at.
   const clickedWords = `You clicked ${pickedCount} ${plural(said.word, pickedCount)}`;
   const firstOnes = `${facts.texts.slice(0, 3).map(t => `“${short(t)}”`).join(', ')}${facts.count > 3 ? ' …' : ''}`;
@@ -144,6 +145,7 @@ export default function ValuesCard({ anchor, avoid = [], item = null, controls =
         <div style={{ minWidth: 0 }}>
           <div style={hintStyle}>{fromRow ? 'You chose all of them together' : 'Several values, checked together'}</div>
           <div data-testid="values-subject" style={{ ...subjectStyle, fontSize: font.size.md }}>{fromRow ? `${facts.count} ${/\(each with /.test(fromRow) ? `items ${fromRow.slice(fromRow.indexOf('('))}` : 'things alike'}: ${facts.texts.slice(0, 2).map(t => `“${short(t, 22)}”`).join(', ')}${facts.count > 2 ? ' …' : ''}` : heading}</div>
+          <HtmlLine html={html} label={/>, </.test(html) ? 'HTML elements' : 'HTML element'} />
         </div>
         <button type="button" onClick={onClose} title="Close without adding" aria-label="Close" style={chromeIconBtn()}><Icon name="close" /></button>
       </div>

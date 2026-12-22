@@ -2,7 +2,7 @@
 // through what it sits inside, each level named in plain words ("Button “Add to cart”",
 // "Card “Linen shirt”"), and the facts of the level they choose turned into rules they can
 // tick. The rules themselves and how they are checked: replay/elementFacts.js.
-import { looksGenerated } from '../selectors/landmarks.js';
+import { looksGenerated, writtenClasses } from '../selectors/landmarks.js';
 import { readElementFacts, attributeLabel, attributeValueLabel, styleLabel } from '../replay/elementFacts.js';
 import { parseColor, showColor, clipText, parseNumber } from '../replay/valueCompare.js';
 import { patternFromMarks, exampleWithMarks, saidRule } from '../services/stepWords.js';
@@ -527,7 +527,7 @@ function nameOfContainer(el) {
 
 // Classes a test can rely on: generated hashes (css-1x2y3z, sc-…) change with every build.
 export function stableClasses(el) {
-  return Array.from(el.classList || []).filter(c => !looksGenerated(c) && !/^qa-/.test(c));
+  return writtenClasses(el).filter(c => !/^qa-/.test(c));
 }
 
 // Attributes worth offering, by name. Ids that point at other elements (aria-controls…)

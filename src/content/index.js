@@ -40,6 +40,7 @@ import { tellApart, nameAround } from '../recorder/partNames.js';
 import { elementLevels, shownLevels, factOptions, pageDateOrder, plainTitle, valueKindOf, starRating, itemAround, contextName, boxAround } from '../recorder/elementTree.js';
 import { generateSelectors, detectLocatorType } from '../selectors/SelectorGenerator.js';
 import { actedName } from '../recorder/elementTree.js';
+import { htmlName, htmlNames, notePlace } from '../recorder/htmlName.js';
 import { startElementPicker } from '../recorder/elementPicker.js';
 import { readElementFacts, factOptionsOf } from '../replay/elementFacts.js';
 import { suggestName, uniqueName, partChoices, withRemembered, nameProblem, normalizeName, suggestLabel, labelProblem } from '../recorder/remember.js';
@@ -2386,13 +2387,18 @@ function sameValueAt(list, el) {
   const read = (e) => String(e?.innerText ?? e?.textContent ?? '').replace(/\s+/g, ' ').trim();
   return list.findIndex(p => p === el || (p && el && (p.contains(el) || el.contains(p)) && read(p) === read(el)));
 }
-function openThing(clicked) {
-  const svg = clicked && clicked.closest ? clicked.closest('svg') : null;
-  let el = svg || clicked;
-  if (!el || el.nodeType !== 1) return;
-  // One star of a rating is the rating: "3 of 5 stars" is what a person means by it.
+// The element a click takes: an icon whole, and one star of a rating is the rating ("3 of 5
+// stars" is what a person means by it). The note beside the pointer names the same one.
+function thingAt(clicked) {
+  const el = (clicked && clicked.closest ? clicked.closest('svg') : null) || clicked;
+  if (!el || el.nodeType !== 1) return null;
   const stars = starRating(el);
-  if (stars && stars.root && stars.root !== el) el = stars.root;
+  return stars && stars.root ? stars.root : el;
+}
+function openThing(clicked) {
+  const el = thingAt(clicked);
+  if (!el) return;
+  onHtmlNoteDown();
   uiState.cardControls = pageControlRects();
   if (uiState.list) {
     // Several values already: this click adds one, takes one out, or chooses the value to compare with.
@@ -2539,7 +2545,7 @@ function openElementHas(clicked) {
   uiState.panelSide = panelSideFor(levels[0].el);
   elementHasEls = levels.map(l => l.el);
   elementHasHover = null;
-  const words = levels.map(({ title, target, clicked: isClicked, meaningful }) => ({ title, target, clicked: isClicked, meaningful }));
+  const words = levels.map(({ el, title, target, clicked: isClicked, meaningful }) => ({ title, target, clicked: isClicked, meaningful, html: htmlName(el) }));
   elementHasLevelWords = words;
   uiState.cardControls = pageControlRects();
   uiState.cardAnchor = textRectOf(levels[0].el);
@@ -2986,7 +2992,7 @@ function showList({ keep = false } = {}) {
     openId: keep && before && before.openId ? before.openId : ++listOpens,
     next: keep && before ? before.next : null, pickingNext: false, pickingOther: false, pickingOut: false,
     picked: pickedWords(c), pickedCount: listPicked.length, other: otherWords(), ...listState(selected),
-    kinds: listPicked.filter(e => e && e.isConnected).map(valueKindOf), paged: pageHasMorePages(),
+    kinds: listPicked.filter(e => e && e.isConnected).map(valueKindOf), html: htmlNames(listPicked), paged: pageHasMorePages(),
     joined: !!(keep && before && before.joined) && listPicked.length === 2, fromRow: null,
   };
   drawListOutline();
@@ -3817,7 +3823,54 @@ function syncCardHoverStyle() {
   `;
   document.head.appendChild(style);
 }
+// "Something on the page": a small note beside what the pointer is on says which HTML element
+// a click would take (the outline alone does not tell the
+// button from the text in it). It lets clicks through and goes when the choosing ends.
+const HTML_NOTE_ID = 'qa-html-note';
+let htmlNoteEl = null, htmlNoteAt = null, htmlNotePressed = null;
+function drawHtmlNote() {
+  let note = document.getElementById(HTML_NOTE_ID);
+  if (!htmlNoteEl || !htmlNoteEl.isConnected) { if (note) note.style.display = 'none'; return; }
+  if (!note) {
+    note = document.createElement('div');
+    note.id = HTML_NOTE_ID;
+    note.setAttribute('data-qa-extension', 'true');
+    note.setAttribute('aria-hidden', 'true');
+    document.body.appendChild(note);
+  }
+  note.style.cssText = `all:initial;position:fixed;left:0;top:0;pointer-events:none;z-index:2147483645;box-sizing:border-box;max-width:min(420px, calc(100vw - 8px));padding:3px 7px;border-radius:5px;background:${T.neutral[900]};color:#fff;font:500 11.5px/16px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block;`;
+  note.textContent = htmlName(htmlNoteEl);
+  const at = notePlace(htmlNoteEl.getBoundingClientRect(), { width: note.offsetWidth, height: note.offsetHeight }, { width: window.innerWidth, height: window.innerHeight }, htmlNoteAt);
+  note.style.left = `${at.left}px`; note.style.top = `${at.top}px`;
+}
+function onHtmlNoteOver(e) {
+  const over = e.type === 'mouseout' ? null : (e.composedPath?.()[0] ?? e.target);
+  const own = !over || over.nodeType !== 1 || over === document.body || over === document.documentElement || over.closest('#qa-capture-overlay, [data-qa-extension]');
+  const el = own ? null : thingAt(over);
+  if (el === htmlNoteEl || (el && el === htmlNotePressed)) return;
+  if (el) htmlNotePressed = null;
+  htmlNoteAt = { x: e.clientX, y: e.clientY };
+  htmlNoteEl = el;
+  drawHtmlNote();
+}
+// Chosen (openThing): the card says it from here on, and the note would lie on what is clicked next.
+// (The page's redraw under a pointer that has not moved says "over" once more: not a new choice.)
+const onHtmlNoteDown = () => { htmlNotePressed = htmlNoteEl || htmlNotePressed; htmlNoteEl = null; drawHtmlNote(); };
+const onHtmlNoteOut = (e) => { if (!e.relatedTarget) onHtmlNoteOver(e); };   // the pointer left the page
+let htmlNoteOn = false;
+function syncHtmlNote() {
+  const want = !!(uiState.isAsserting && uiState.cardMode);
+  if (want === htmlNoteOn) return;
+  htmlNoteOn = want;
+  const on = want ? 'addEventListener' : 'removeEventListener';
+  window[on]('mouseover', onHtmlNoteOver, true);
+  window[on]('mouseout', onHtmlNoteOut, true);
+  window[on]('scroll', drawHtmlNote, true);
+  window[on]('resize', drawHtmlNote);
+  if (!want) { htmlNoteEl = null; htmlNotePressed = null; document.getElementById(HTML_NOTE_ID)?.remove(); }
+}
 function updateUI() {
+  try { syncHtmlNote(); } catch { /* the page has no body yet */ }
   try { syncCardHoverStyle(); } catch { /* the page has no head yet */ }
   publishFrameState(); // the frames follow pause / resume / check mode
   renderOverlay(overlayHandlers, uiState);

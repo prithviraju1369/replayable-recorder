@@ -155,12 +155,18 @@ export function noteOwnPlace(place) { ownPlace = place ? { left: place.left, top
 // The least of a card that must stay in the window: its head, a line and its buttons.
 export const CARD_MIN_SHOWN = 180;
 // A kept place, moved only as far as the window asks: never off its edges, and with room
-// for the least of a card under its top. `maxHeight`: how far it may grow downward.
-export function onScreen(place, width = CARD_WIDTH, viewport = null) {
+// for the least of a card under its top. `maxHeight`: how far it may grow downward: to the
+// window's edge, or to the recorder's toolbar when that lies under it (`keepOff`). A card that
+// grew ("Not this part?", a fourth value) went on behind the toolbar, which then lay on its
+// Cancel and "Add check" buttons (independent usability review, 2026-12-22).
+export function onScreen(place, width = CARD_WIDTH, viewport = null, keepOff = []) {
   const { vw, vh } = windowOf(viewport);
   const left = Math.max(0, Math.min(Math.max(0, vw - width), place.left));
-  const top = Math.max(0, Math.min(Math.max(0, vh - CARD_MIN_SHOWN), place.top));
-  return { left, top, maxHeight: Math.max(CARD_MIN_SHOWN, vh - top - EDGE) };
+  let floor = vh;
+  for (const bar of keepOff) if (bar && bar.left < left + width && bar.right > left && bar.top >= CARD_MIN_SHOWN + EDGE && bar.bottom > place.top) floor = Math.min(floor, bar.top);
+  const least = floor < vh ? CARD_MIN_SHOWN + EDGE : CARD_MIN_SHOWN;
+  const top = Math.max(0, Math.min(Math.max(0, floor - least), place.top));
+  return { left, top, maxHeight: Math.max(CARD_MIN_SHOWN, floor - top - EDGE) };
 }
 export function notePersonPlace(place) { personPlace = place ? { left: place.left, top: place.top } : null; }
 export function noteCardOpen(open, now = Date.now()) {
@@ -199,7 +205,7 @@ export function useCardPlace(anchor, estimate = 300, avoid = [], controls = [], 
   const settled = useRef(placeOfOpenCard());
   if (!settled.current && measured) { settled.current = { left: best.left, top: best.top }; noteOwnPlace(settled.current); }
   const kept = moved || settled.current;
-  const place = kept ? onScreen(kept, CARD_WIDTH) : best;
+  const place = kept ? onScreen(kept, CARD_WIDTH, null, keepOff) : best;
   const [dragging, setDragging] = useState(false);
   const onPointerDown = (e) => {
     if (e.button !== 0 || (e.target.closest && e.target.closest('button, input, select'))) return;

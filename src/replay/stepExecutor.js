@@ -13,11 +13,12 @@ import { readElementStyles } from './pageStyles.js';
 import { parseUploadSpec, fileOf, hasContent, placeholderWarning } from './placeholderFiles.js';
 import { installDialogRelay } from './dialogs.js';
 import { dateFieldWords, DATE_FIELD_KINDS } from './dateFieldWords.js';
-import { chooseByConsensus } from '../selectors/consensus.js';
+import { chooseByConsensus, keepFitting, fitsWords } from '../selectors/consensus.js';
 import { queryDeep, allElementsDeep, textSample } from '../selectors/shadowQuery.js';
 import { onlyIfShown, notShownResult, ONLY_IF_SHOWN_MS } from './onlyIfShown.js';
 import { parseA11ySpec, axeOptions, summarizeAxe, judgeA11y, a11yFailureMessage, a11yWarningMessage, framesPassedBy } from './a11yCheck.js';
 import { ensureAxe, axeContext, EXTENSION_EXCLUDE, EXTENSION_PARTS } from './axeLoader.js';
+import { wordsOf, wordsMissing, onlyItsPlace } from './wordsFit.js';
 import { readElementFacts, parseElementSpec, factOptionsOf, evaluateElementRules, absentCheck, absentResult, elementFailureMessage, ELEMENT_HAS_TIMEOUT_MS, parseRememberSpec, rememberFrom, rememberFailureMessage } from './elementFacts.js';
 import { parsePageSpec, judgePage, textInPage, textThere, aboutTag, tagNever, tagsInPage, askTags, tagClock, pageFailureMessage, compareValue, parseNumber, evalNumberExpression } from './valueCompare.js';
 import { parseConditionSpec, conditionHolds, conditionWords, lastRoundWarning, judgeValueCondition, CONDITION_WAIT_MS } from './conditions.js';
@@ -72,6 +73,14 @@ export function isVisible(el) {
   return rect.width > 0 && rect.height > 0;
 }
 
+// A selector of wordsOf's `relaxed`; one that ends in `reads=` is any element there that reads so.
+function queryReading(selector, words) {
+  const m = /^(?:(.*) >> )?reads=$/.exec(selector);
+  if (!m) return queryAllStrict(selector).filter(el => el instanceof Element && fitsWords(el, words));
+  const hits = (m[1] ? queryAllStrict(m[1]) : [document]).flatMap(allElementsDeep).filter(el => fitsWords(el, words));
+  return hits.filter((el, i) => hits.indexOf(el) === i && !hits.some(o => o !== el && el.contains(o)));
+}
+
 // Like queryAll, but a malformed selector throws so the log can say "invalid".
 function queryAllStrict(selector) { return queryDeep(selector, document); }
 
@@ -106,18 +115,26 @@ export async function findElement(action, timeoutMs = STEP_TIMEOUT_MS, options =
   const locators = locatorsOf(action);
   if (locators.length === 0) throw new Error('This step does not say what to look for on the page. Record the step again.');
   const attached = options.state === 'attached';
+  const words = options.words || null;   // what a check's element must read (wordsFit.js wordsOf)
+  let closest = null;
   const startedAt = Date.now();
   const deadline = startedAt + timeoutMs;
   const graceEnd = startedAt + Math.min(options.healGraceMs ?? HEAL_GRACE_MS, timeoutMs);
   let graceWaited = false;
   let outcomes = [];
   for (;;) {
-    const matches = locators.map(selector => {
+    const relaxedUsed = [];
+    let matches = locators.map((selector, i) => {
       let all;
       try { all = queryAllStrict(selector); } catch { return null; }
+      // Nothing reads exactly what was recorded: the same place, with the words that stay.
+      if (!all.length && words && words.relaxed[i]) {
+        try { all = queryReading(words.relaxed[i], words); relaxedUsed[i] = all.length > 0; } catch { all = []; }
+      }
       all = all.filter(el => !el.closest || !el.closest(EXTENSION_UI));
       return { all, visible: attached ? all.filter(el => el instanceof Element) : all.filter(isVisible) };
     });
+    if (words) { const r = keepFitting(matches, words); matches = r.matches; closest = r.closest; }
     const choice = chooseByConsensus(matches);
     if (choice) {
       const agree = choice.outcomes.filter(o => o === 'used' || o === 'agree').length;
@@ -128,16 +145,17 @@ export async function findElement(action, timeoutMs = STEP_TIMEOUT_MS, options =
         const log = buildLocatorLog(locators, choice.selectorIndex, outcomes, startedAt);
         log.consensus = { votes: choice.votes, dissent: choice.dissent };
         if (graceWaited) log.healGrace = { waitedMs: Math.max(0, Date.now() - startedAt), accepted: choice.selectorIndex === 0 ? 'primary' : strong ? 'majority' : 'fallback' };
-        return { el: choice.element, selectorUsed: locators[choice.selectorIndex], locatorLog: log };
+        if (relaxedUsed[choice.selectorIndex]) log.used = words.relaxed[choice.selectorIndex];
+        return { el: choice.element, selectorUsed: log.used, locatorLog: log };
       }
       graceWaited = true;
     } else {
-      outcomes = matches.map(m => !m ? { outcome: 'invalid' } : m.all.length === 0 ? { outcome: 'not-found', matches: 0 } : { outcome: 'hidden', matches: m.all.length });
+      outcomes = matches.map(m => !m ? { outcome: 'invalid' } : m.all.length === 0 ? { outcome: 'not-found', matches: 0 } : { outcome: m.misfit ? 'mismatch' : 'hidden', matches: m.all.length });
     }
     if (Date.now() >= deadline) break;
     await sleep(POLL_MS);
   }
-  throw Object.assign(new Error(`Not found on the page after ${Math.round(timeoutMs / 100) / 10} s (looked for in ${locators.length} ${locators.length === 1 ? 'way' : 'ways'})`), { locatorLog: buildLocatorLog(locators, -1, outcomes, startedAt) });
+  throw Object.assign(new Error(words && (words.always || closest) ? wordsMissing(timeoutMs, words, closest) : `Not found on the page after ${Math.round(timeoutMs / 100) / 10} s (looked for in ${locators.length} ${locators.length === 1 ? 'way' : 'ways'})`), { locatorLog: buildLocatorLog(locators, -1, outcomes, startedAt) });
 }
 
 // ── Actionability ────────────────────────────────────────────────────────────────────────
@@ -1065,7 +1083,7 @@ async function listCheck(action, ctx) {
     return readListItems(found.el, options);
   };
   const details = (results, items, pages) => ({ kind: 'list', target: spec.target || null, results, ...listSummary(items, pages) });
-  const fail = (results, items, pages) => Object.assign(new Error(listFailureMessage(spec.target, results, spec)), { locatorLog, details: details(results, items, pages) });
+  const fail = (results, items, pages) => Object.assign(new Error(listFailureMessage(spec.target, results, spec) + onlyItsPlace(locatorLog, items.length)), { locatorLog, details: details(results, items, pages) });
 
   // Going on after a page load: what the pages before this one held.
   const kept = maxPages > 1 ? await listProgress(ctx) : null;
@@ -1159,7 +1177,7 @@ function assertCookie(action) {
 export async function executeStep(action, ctx = {}) {
   // "Only if shown" (replay/onlyIfShown.js): not there within 3 s → skipped, the run goes on.
   if (onlyIfShown(action)) {
-    try { await findElement(action, ctx?.onlyIfShownMs ?? ONLY_IF_SHOWN_MS, { state: action.action_type === 'upload' ? 'attached' : undefined }); }
+    try { await findElement(action, ctx?.onlyIfShownMs ?? ONLY_IF_SHOWN_MS, { state: action.action_type === 'upload' ? 'attached' : undefined, ...(action.action_type === 'assert-element-visible' ? { words: wordsOf(action, locatorsOf(action)) } : {}) }); }
     catch (err) { return notShownResult(err.locatorLog ?? null); }
   }
   try {
@@ -1272,7 +1290,7 @@ export async function executeStep(action, ctx = {}) {
         return { ok: true, selectorUsed: null };
       }
       case 'assert-element-visible': {
-        const { el, selectorUsed, locatorLog } = await findElement(action, ASSERT_TIMEOUT_MS);
+        const { el, selectorUsed, locatorLog } = await findElement(action, ASSERT_TIMEOUT_MS, { words: wordsOf(action, locatorsOf(action)) });
         if (action.input_type === 'validate' && action.value) {
           const actualText = (el.textContent ?? '').trim();
           if (!normalize(actualText).includes(normalize(action.value))) throw new Error(`It is shown, but it reads “${actualText}”, which does not contain “${action.value}”`);
@@ -1305,7 +1323,7 @@ export async function executeStep(action, ctx = {}) {
           if (!gone) throw Object.assign(new Error(elementFailureMessage(spec.target, results)), { locatorLog, details: visualComparison });
           return { ok: true, selectorUsed: null, locatorLog, visualComparison };
         }
-        const { el, selectorUsed, locatorLog } = await findElement(action, ASSERT_TIMEOUT_MS, { state: 'attached' });
+        const { el, selectorUsed, locatorLog } = await findElement(action, ASSERT_TIMEOUT_MS, { state: 'attached', words: wordsOf(action, locatorsOf(action)) });
         const factOptions = factOptionsOf(spec.rules);
         const timeoutMs = Number.isFinite(Number(spec.timeoutMs)) ? Number(spec.timeoutMs) : ELEMENT_HAS_TIMEOUT_MS;
         const deadline = Date.now() + timeoutMs;

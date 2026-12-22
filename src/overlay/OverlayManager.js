@@ -268,6 +268,7 @@ export function renderOverlay(handlers, state) {
             paged={s.list.paged}
             joined={s.list.joined}
             fromRow={s.list.fromRow}
+            html={s.list.html}
             onBack={handlers.onListBack}
             candidates={s.list.candidates}
             selected={s.list.selected}

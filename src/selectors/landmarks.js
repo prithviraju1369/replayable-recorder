@@ -33,6 +33,60 @@ export function looksGenerated(value) {
   return false;
 }
 
+// The same question about a class name. Every kind of site has a tool that makes them up:
+// CSS-in-JS (sc-1a2b3c-0 iabJdE, css-1x2y3z, c-gfjSKA), CSS modules (Card_root__3xK9a),
+// scoped styles (svelte-1x2y3z), atomic sheets (x1i10hfl, r-1awozwy), minifiers (VfPpkd).
+// They change with a site's next build, so nothing recorded may stand on one. A name a
+// person wrote (card__title, isOpen, btnPrimary, col-md-6, icon24) is one a test can use.
+// It is judged by its pieces, never by a list of sites.
+const SHORT_WORDS = new Set('is on in to go no by of up my at or if as do so we us me it an ui id ad ok tv hr pc ab bg fg lg md sm xs xl px js ts db ai ip os qa io css img btn nav txt hdr ftr svg pdf url src str lbl grp wrp cta html http www ctx ltr rtl sub hbox vbox tbl thumb rhs lhs dl dt dd th td tr ul ol li hd sd kb gb mb pt pb pl pr mt ml mr py mx my'.split(' '));
+const UNIT = /^[a-z]+\d+(?:px|x|xl|cols?|columns?|rows?|up|down|st|nd|rd|th|ms|s|h|d|k|vh|vw|rem|em|deg|pct|dp)$/i;
+const isWord = (p) => { const s = p.toLowerCase(); return SHORT_WORDS.has(s) || (s.length >= 3 && /[aeiouy]/.test(s) && !/[^aeiouy]{5,}/.test(s)); };
+// One piece of a name (between dashes and underscores) that no person wrote.
+function madeUp(piece) {
+  if (piece.length < 5) return false;
+  if (/\d/.test(piece)) {
+    if (UNIT.test(piece) || /^\d+(?:cols?|columns?|rows?|items?|up|across|wide)$/i.test(piece)) return false;
+    if (/^\d+[a-z]{4,}$/i.test(piece)) return true;                     // 1awozwy
+    return (piece.match(/\d+|\D+/g) || []).length >= 3;                 // 1x2y3z, a1b2c, x1i10hfl
+  }
+  if (!/[A-Z]/.test(piece)) return piece.length <= 8 && !/[aeiouy]/.test(piece);
+  if (!/[a-z]/.test(piece) || piece.length > 8) return false;             // BUTTON; a long camelCase name
+  // Capitals inside a short piece: camelCase has words between them, a hash does not.
+  const humps = piece.match(/[A-Z]+(?![a-z])|[A-Z]?[a-z]+/g) || [];
+  if (humps.length === 1) return !isWord(piece);
+  return humps.some((h, i) => {
+    if (isWord(h)) return false;
+    if (/^[A-Z]{2,}$/.test(h)) return i !== humps.length - 1 && i !== 0;  // iconXL, URLBar
+    if (h.length === 1) return !((i === 0 && /^[ei]$/.test(h)) || (i === humps.length - 1 && humps.length === 2 && humps[0].length >= 4));  // iPhone, stepB
+    return true;
+  });
+}
+export function looksGeneratedClass(value) {
+  const v = String(value || '');
+  if (!v) return true;
+  if (/^(?:css|svelte|emotion|astro)-(?=[a-z\d]*\d)[a-z\d]{4,}(?:-|$)/i.test(v) || /^jss\d+$/.test(v)) return true;
+  if (/^sc-(?!ion-)[A-Za-z\d]{4,}-\d+$/.test(v)) return true;            // styled-components (Ionic's own are words)
+  if (/^css-[a-z\d]{5,8}$/.test(v) || /^r-(?=[a-z]*\d)[a-z\d]{6,8}$/.test(v)) return true;
+  if (/__(?=[a-z]*[A-Z\d])[A-Za-z\d]{5}$/.test(v)) return true;           // Card_root__HqyY6
+  if (/^css-dev-only/.test(v) || /^ng-tns-/.test(v)) return true;
+  if (/^(?:mat|cdk|mdc)-[a-z-]*-\d+$/i.test(v)) return true;
+  if (/^[a-f\d]{8,}$/i.test(v) && /\d/.test(v)) return true;
+  if (/^\d+$/.test(v) || /\d{4,}/.test(v) || /^[A-Za-z][\w-]*[A-Za-z]-\d{3,}$/.test(v)) return true;   // makeStyles-root-123
+  if (/^_(?!_)/.test(v)) return true;
+  // Tailwind and its like write sizes and colours in brackets, and variants before a colon.
+  if (/[[\]:/()]/.test(v)) return false;
+  return v.split(/[-_]+/).some(madeUp);
+}
+// The classes of an element a test can stand on, in the page's order. styled-components
+// writes two names side by side, "sc-1a2b3c-0 HserYI": beside the first, the second is made
+// up too, even when it happens to read like a word.
+export function writtenClasses(el) {
+  const all = String((el && el.getAttribute && el.getAttribute('class')) || '').split(/\s+/).filter(Boolean);
+  const styled = all.some(c => /^sc-/.test(c) && looksGeneratedClass(c));
+  return all.filter(c => !looksGeneratedClass(c) && !(styled && /^(?=.*[A-Z])[A-Za-z]{5,7}$/.test(c)));
+}
+
 // A short counter inside an otherwise readable value: input-42, field-3, form-0-email,
 // q-field-5. Form libraries number fields by mount order, so these move when a field is
 // added; but step-2 or tab-1 can be deliberate. Kept as a predicate, scored down and held

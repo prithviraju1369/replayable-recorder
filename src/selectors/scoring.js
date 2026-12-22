@@ -2,7 +2,7 @@
 // The chain is ordered by this, not by which strategy produced it: a positional path like
 // //div/button[3] is unique today and silently wrong tomorrow, so it must come after
 // anything that names the element or its surroundings.
-import { looksGenerated, looksIndexed } from './landmarks.js';
+import { looksGenerated, looksGeneratedClass, looksIndexed } from './landmarks.js';
 
 const TEST_ATTR_RE = /@?(data-testid|data-qa|data-test|data-cy|data-automation-id)[=\]]/;
 
@@ -98,7 +98,7 @@ export function scoreSelector(selector) {
   else if (values.some(v => v && looksIndexed(v))) score -= 20;
   // A caption with a number in it ("Cart (3)", "$20") changes with the data.
   if (/normalize-space\(\.\)=(?:'[^']*\d[^']*'|"[^"]*\d[^"]*")|text="[^"]*\d[^"]*"/.test(s)) score -= 10;
-  if (/\.[a-z]{1,3}[A-Z]|\.[\w-]*__[\w-]{5,}|--[a-f0-9]{5,}|\.css-[a-z0-9]{5,}/.test(s)) score -= 15;
+  if (!/^\(?\//.test(s) && [...s.replace(/\[[^\]]*\]|"[^"]*"/g, '').matchAll(/\.((?:\\.|[\w-])+)/g)].some(m => looksGeneratedClass(m[1].replace(/\\(.)/g, '$1')))) score -= 15;
   score -= Math.floor(s.length / 120) * 3;
   return Math.max(1, Math.min(100, score));
 }
