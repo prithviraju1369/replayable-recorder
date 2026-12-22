@@ -55,7 +55,7 @@ test('facts become rules: styles, details, state, count; generated names are lef
   assert.deepEqual(factOptions(doc.getElementById('add')).options.filter(o => /^(class|attr|style|count|state:(focused|notFocused))/.test(o.id)), []);
   const byId = Object.fromEntries(options.map(o => [o.id, o]));
   assert.deepEqual(Object.keys(byId).filter(k => k.startsWith('class:')), ['class:btn', 'class:btn-primary', 'class:is-active']);
-  assert.equal(byId['attr:data-state'].text, 'State: open');
+  assert.equal(byId['attr:data-state'].text, 'data-state: open');
   assert.equal(byId['attr:aria-expanded'].text, 'Expanded: yes');
   assert.deepEqual(byId['attr:aria-expanded'].rule, { kind: 'attribute', name: 'aria-expanded', op: 'equals', value: 'true' });
   assert.equal(byId['attr:aria-controls'], undefined, 'ids of other elements are not offered');
@@ -82,7 +82,7 @@ test('the saved step: chosen element, rules, and a sentence that matches the rul
   assert.equal(action.actionType, 'assert-element-has');
   assert.deepEqual(action.locatorValues, ['#add']);
   assert.deepEqual(JSON.parse(action.value), { target: 'button “Add to cart”', rules });
-  assert.equal(stepSentence(action), 'Check button “Add to cart” has style “is-active” and Expanded is “yes”');
+  assert.equal(stepSentence(action), 'Check button “Add to cart” has class “is-active” and Expanded is “yes”');
   // stepWords keeps its own short copy of the rule words: it must agree with elementFacts.
   for (const rule of [rules[0], rules[1], { kind: 'class', name: 'x', present: false }, { kind: 'attribute', name: 'data-state', op: 'contains', value: 'op' }, { kind: 'attribute', name: 'href', op: 'exists' }, { kind: 'attribute', name: 'role', op: 'notExists' }, { kind: 'state', name: 'unchecked' }]) {
     assert.equal(stepSentence({ actionType: 'assert-element-has', value: JSON.stringify({ target: 'it', rules: [rule] }) }), `Check it ${ruleWords(rule)}`);

@@ -753,7 +753,7 @@ export function factOptions(el, { remembered = {}, full = false } = {}) {
     const label = styleLabel(name);
     options.push({ id: `style:${name}`, group: 'looks', text: `${label.charAt(0).toUpperCase()}${label.slice(1)} is ${showColor(value)}`, ...(colour ? { swatch: showColor(value) } : {}), rule: { kind: 'style', name, value: showColor(value) } });
   }
-  for (const c of (full ? stableClasses(el) : [])) options.push({ id: `class:${c}`, group: 'looks', text: `Has style “${c}”`, rule: { kind: 'class', name: c, present: true } });
+  for (const c of (full ? stableClasses(el) : [])) options.push({ id: `class:${c}`, group: 'looks', text: `Has class “${c}”`, rule: { kind: 'class', name: c, present: true } });
   for (const { name, value } of (full ? offeredAttributes(el) : [])) {
     const shown = clip(attributeValueLabel(name, value), 60);
     options.push({ id: `attr:${name}`, group: 'details', text: value === '' ? `Has ${attributeLabel(name)}` : `${attributeLabel(name)}: ${shown}`, tech: name, rule: value === '' ? { kind: 'attribute', name, op: 'exists' } : { kind: 'attribute', name, op: 'equals', value } });

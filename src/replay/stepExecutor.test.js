@@ -566,7 +566,7 @@ describe('assert-element-has', () => {
     document.body.innerHTML = '<button id="cta" class="btn">Buy</button>';
     const r = await executeStep(has([{ kind: 'class', name: 'is-active', present: true }]));
     assert.equal(r.ok, false);
-    assert.equal(r.error, 'Button “Buy”: style “is-active” is missing (it has “btn”)');
+    assert.equal(r.error, 'Button “Buy”: class “is-active” is missing (it has “btn”)');
     assert.equal(r.details.kind, 'element');
   });
 });

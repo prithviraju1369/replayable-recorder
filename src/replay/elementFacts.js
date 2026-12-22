@@ -224,7 +224,9 @@ const ATTRIBUTE_NAMES = { id: 'Id', href: 'Link', role: 'Role', title: 'Title', 
 export function attributeLabel(name) {
   const n = String(name || '');
   if (ATTRIBUTE_NAMES[n]) return ATTRIBUTE_NAMES[n];
-  const bare = n.replace(/^(data|aria)-/, '').replace(/[-_]+/g, ' ').trim();
+  // A site's own name (data-state) is said as it is written: "State" could be data-state or aria-state.
+  if (/^data-/.test(n)) return n;
+  const bare = n.replace(/^aria-/, '').replace(/[-_]+/g, ' ').trim();
   return bare ? bare.charAt(0).toUpperCase() + bare.slice(1) : n;
 }
 // "true"/"false" in aria-* read as yes / no.
@@ -242,15 +244,15 @@ export function valueSubject(rule) {
   return r.of === 'option' ? 'chosen option' : 'current value';
 }
 
-// One rule in words: "has style “is-active”", "State is “open”", "3 like this on the page".
+// One rule in words: "has class “is-active”", "State is “open”", "3 like this on the page".
 export function ruleWords(rule) {
   const r = rule || {};
-  if (r.kind === 'class') return r.present === false ? `does not have style “${r.name}”` : `has style “${r.name}”`;
+  if (r.kind === 'class') return r.present === false ? `does not have class “${r.name}”` : `has class “${r.name}”`;
   if (r.kind === 'attribute') {
     const label = attributeLabel(r.name);
     const shown = attributeValueLabel(r.name, r.value);
-    if (r.op === 'exists') return `has ${label}`;
-    if (r.op === 'notExists') return `has no ${label}`;
+    if (r.op === 'exists') return `has the attribute “${r.name}”`;
+    if (r.op === 'notExists') return `does not have the attribute “${r.name}”`;
     if (r.op === 'notEquals') return `${label} is not “${shown}”`;
     if (r.op === 'notContains') return `${label} does not contain “${shown}”`;
     if (r.op === 'contains') return `${label} contains “${shown}”`;
@@ -293,7 +295,7 @@ export function evaluateElementRule(rule, facts) {
   const attrs = f.attributes || {};
   if (r.kind === 'class') {
     const has = classes.includes(r.name);
-    return { passed: r.present === false ? !has : has, actual: classes.length ? `it has “${classes.join(' ')}”` : 'it has no style names' };
+    return { passed: r.present === false ? !has : has, actual: classes.length ? `it has “${classes.join(' ')}”` : 'it has no class names' };
   }
   if (r.kind === 'attribute') {
     const present = Object.prototype.hasOwnProperty.call(attrs, r.name);
@@ -429,11 +431,11 @@ export function ruleFailure(rule, actual) {
   const r = rule || {};
   const stars = starFailure(r, actual);
   if (stars) return stars;
-  if (r.kind === 'class') return r.present === false ? `style “${r.name}” should not be there` : `style “${r.name}” is missing (${actual})`;
+  if (r.kind === 'class') return r.present === false ? `class “${r.name}” should not be there` : `class “${r.name}” is missing (${actual})`;
   if (r.kind === 'attribute') {
     const label = attributeLabel(r.name);
-    if (r.op === 'exists') return `${label} should be set`;
-    if (r.op === 'notExists') return `${label} should not be set (${actual})`;
+    if (r.op === 'exists') return `it should have the attribute “${r.name}”`;
+    if (r.op === 'notExists') return `it should not have the attribute “${r.name}” (${actual})`;
     const shown = attributeValueLabel(r.name, r.value);
     if (r.op === 'matches') return `${label} should match ${shown} (${actual})`;
     return `${label} should ${{ contains: 'contain', notContains: 'not contain', notEquals: 'not be' }[r.op] || 'be'} “${shown}” (${actual})`;
@@ -450,7 +452,7 @@ export function ruleFailure(rule, actual) {
 
 // A sentence starts with a capital: “the number in “Sauce Labs Backpack”” → “The number in …”.
 const capitalFirst = (t) => { const s = String(t == null ? '' : t); return s ? s.charAt(0).toUpperCase() + s.slice(1) : ''; };
-// The failure sentence: `Button “Add to cart”: style “is-active” is missing (it has “btn”)`.
+// The failure sentence: `Button “Add to cart”: class “is-active” is missing (it has “btn”)`.
 // Only transparent: “Product card” is on the page but cannot be seen: it is transparent.
 export function elementFailureMessage(target, results) {
   const failed = (results || []).filter(r => !r.passed);

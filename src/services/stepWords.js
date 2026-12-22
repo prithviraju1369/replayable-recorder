@@ -445,7 +445,7 @@ export function stepSentence(a = {}, opts = null) {
   return bare ? `${verb} ${detail}` : `${verb} “${detail}”`;
 }
 
-// One "Element has…" rule in words: "has style “is-active”", "Expanded is “yes”". The
+// One "Element has…" rule in words: "has class “is-active”", "Expanded is “yes”". The
 // same words as the runner's elementFacts.js ruleWords (kept here too: this file takes no
 // imports; a test in the extension compares the two).
 // A comparison in words after its subject: "is “Paid”", "is more than 5", "is before
@@ -561,11 +561,11 @@ export function elementRuleWords(r = {}) {
   // The wording stands only for the rule it was written for (`saysFor`): once the rule is
   // changed (on the test's page, through the API), it reads by its own words again.
   if (typeof r.says === 'string' && r.says.trim() && r.saysFor === ruleSignature(r)) return clip(r.says.trim(), 80);
-  const label = (n) => { const m = { id: 'Id', href: 'Link', role: 'Role', title: 'Title', alt: 'Alt text', name: 'Name', type: 'Type', placeholder: 'Placeholder', value: 'Value', src: 'Image address', for: 'Label for', tabindex: 'Tab order' }[n]; if (m) return m; const b = String(n || '').replace(/^(data|aria)-/, '').replace(/[-_]+/g, ' ').trim(); return b ? b.charAt(0).toUpperCase() + b.slice(1) : String(n || ''); };
+  const label = (n) => { const m = { id: 'Id', href: 'Link', role: 'Role', title: 'Title', alt: 'Alt text', name: 'Name', type: 'Type', placeholder: 'Placeholder', value: 'Value', src: 'Image address', for: 'Label for', tabindex: 'Tab order' }[n]; if (m) return m; if (/^data-/.test(String(n))) return String(n); const b = String(n || '').replace(/^aria-/, '').replace(/[-_]+/g, ' ').trim(); return b ? b.charAt(0).toUpperCase() + b.slice(1) : String(n || ''); };
   const shown = (n, v) => (/^aria-/.test(String(n)) && (v === 'true' || v === 'false') ? (v === 'true' ? 'yes' : 'no') : String(v ?? ''));
   const states = { enabled: 'can be clicked', disabled: 'cannot be clicked', checked: 'is ticked', unchecked: 'is not ticked', visible: 'is shown', hidden: 'is not shown', focused: 'has keyboard focus', notFocused: 'does not have keyboard focus', inView: 'can be seen without scrolling', notInView: 'cannot be seen without scrolling' };
-  if (r.kind === 'class') return r.present === false ? `does not have style “${r.name}”` : `has style “${r.name}”`;
-  if (r.kind === 'attribute') return r.op === 'exists' ? `has ${label(r.name)}` : r.op === 'notExists' ? `has no ${label(r.name)}` : r.op === 'notEquals' ? `${label(r.name)} is not “${shown(r.name, r.value)}”` : r.op === 'notContains' ? `${label(r.name)} does not contain “${shown(r.name, r.value)}”` : r.op === 'matches' ? `${label(r.name)} matches the pattern ${shown(r.name, r.value)}` : `${label(r.name)} ${r.op === 'contains' ? 'contains' : 'is'} “${shown(r.name, r.value)}”`;
+  if (r.kind === 'class') return r.present === false ? `does not have class “${r.name}”` : `has class “${r.name}”`;
+  if (r.kind === 'attribute') return r.op === 'exists' ? `has the attribute “${r.name}”` : r.op === 'notExists' ? `does not have the attribute “${r.name}”` : r.op === 'notEquals' ? `${label(r.name)} is not “${shown(r.name, r.value)}”` : r.op === 'notContains' ? `${label(r.name)} does not contain “${shown(r.name, r.value)}”` : r.op === 'matches' ? `${label(r.name)} matches the pattern ${shown(r.name, r.value)}` : `${label(r.name)} ${r.op === 'contains' ? 'contains' : 'is'} “${shown(r.name, r.value)}”`;
   if (r.kind === 'state') return states[r.name] || String(r.name || '');
   if (r.kind === 'count') return `${({ gte: 'at least ', lte: 'at most ', gt: 'more than ', lt: 'fewer than ', notEquals: 'not ' })[r.op] || ''}${Number(r.value)} like this on the page`;
   // Letter for letter (`exact`, runner elementFacts.js): the text with its spaces as they are, a line break as ↵.
@@ -784,8 +784,8 @@ export function rememberedLabel(spec = {}) {
   return String(s.name || '').toLowerCase().replace(/_+/g, ' ').trim() || 'a value';
 }
 
-// The check in one line: "button “Add to cart” has style “is-active” and 1 more", or with
-// `all` every rule: "button “Add to cart” has style “is-active” and Expanded is “yes”".
+// The check in one line: "button “Add to cart” has class “is-active” and 1 more", or with
+// `all` every rule: "button “Add to cart” has class “is-active” and Expanded is “yes”".
 // A count is about the page, so it follows a colon: "card “Mug”: 3 like this on the page".
 // A thing named by the very words the rule expects is said once: "button “Remove” in “Sauce
 // Labs Backpack” says “Remove”", "heading “Thank you for your order!” says “Thank you for
