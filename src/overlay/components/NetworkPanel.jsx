@@ -1,7 +1,7 @@
 import React, { useState, useMemo, useRef, useEffect, useLayoutEffect } from 'react';
 import { SUBJECTS, subjectFor, subjectId, operatorsFor, previewCheck, isCompleteCheck, toSpecChecks, ruleHoldsNow, collectPaths, groupSelectedRequests, planChecksForGroup, globToRegex, EXPECTED_CALLS_OPS } from '../../services/networkChecks.js';
 import { shortPath, urlToDefaultPattern, graphqlOperation, isGraphqlUrl } from '../../services/NetworkCapture.js';
-import { groupByStep, groupTitle, sharedTrigger, requestCount } from '../../services/networkSteps.js';
+import { groupByStep, groupTitle, sharedTrigger, requestCount, waitSecondsFor } from '../../services/networkSteps.js';
 import { backgroundOf, hiddenLine, backgroundNote, backgroundLine, backgroundAnswer } from '../../services/networkBackground.js';
 
 const DEFAULT_TIMEOUT_S = 10;
@@ -408,7 +408,8 @@ function ConfigureModal({ requests, background = null, trigger = null, onCancel,
   const [urlPattern, setUrlPattern] = useState(() => urlToDefaultPattern(primaryReq?.url || '', { withHost }));
   const patternMatchesAll = useMemo(() => { try { const re = globToRegex(urlPattern); return requests.every(r => re.test(r.url)); } catch { return false; } }, [urlPattern, requests]);
   const [showAdvanced, setShowAdvanced] = useState(false);
-  const [timeoutS, setTimeoutS] = useState('');     // '' = runner default (10 s)
+  const [timeoutS, setTimeoutS] = useState('');     // '' = runner default (10 s), or longer for a request that came late
+  const lateS = useMemo(() => waitSecondsFor(requests), [requests]);
   const [graceS, setGraceS] = useState('');         // '' = runner default (1.5 s)
   const [countOn, setCountOn] = useState(false);    // expectedCalls: how many times the step must call this
   const [countOp, setCountOp] = useState('equals');
@@ -460,7 +461,7 @@ function ConfigureModal({ requests, background = null, trigger = null, onCancel,
     // Said in the note after adding, as the other cards say it: a rule that is not true for
     // the message as it was recorded.
     const notNow = complete.some(c => !c.warnOnly && ruleHoldsNow(c, previewEvent) === false);
-    onSubmit({ checks: clean, notNow, occurrence, urlPattern: pattern, timeoutMs: seconds(timeoutS), expectedCalls: countOn && Number.isFinite(n) && n >= 0 ? { op: countOp, value: n } : undefined });
+    onSubmit({ checks: clean, notNow, occurrence, urlPattern: pattern, timeoutMs: seconds(timeoutS) ?? (lateS ? lateS * 1000 : undefined), expectedCalls: countOn && Number.isFinite(n) && n >= 0 ? { op: countOp, value: n } : undefined });
   };
 
   const endedNow = Number(previewEvent?.status) || 0;
@@ -618,7 +619,7 @@ function ConfigureModal({ requests, background = null, trigger = null, onCancel,
                 </label>
               ) : (
                 <label style={{ display: 'flex', gap: '4px', alignItems: 'center' }} title="How long the test waits before it fails">
-                  Wait up to <input type="number" min="1" step="1" value={timeoutS} placeholder={String(DEFAULT_TIMEOUT_S)} onChange={e => setTimeoutS(e.target.value)} style={{ ...inlineInputStyle, margin: 0, width: '56px' }} /> seconds for it to happen
+                  Wait up to <input type="number" min="1" step="1" value={timeoutS} placeholder={String(lateS || DEFAULT_TIMEOUT_S)} onChange={e => setTimeoutS(e.target.value)} style={{ ...inlineInputStyle, margin: 0, width: '56px' }} /> seconds for it to happen
                 </label>
               )}
             </div>

@@ -920,3 +920,49 @@ test('a click on an option of a list is not a step beside the choice', () => {
   o.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true, cancelable: true, ctrlKey: true }));
   assert.equal(recorded.length, before);
 });
+
+// The page can be told of a click before the recorder is (its own listener runs first, or it
+// acts on the press): a request it sends then must not look older than the step.
+describe('a step has the time the person made it', () => {
+  const fire = (el, type, ago, init = {}) => {
+    const Kind = type.startsWith('key') ? dom.window.KeyboardEvent : dom.window.MouseEvent;
+    const ev = new Kind(type, { bubbles: true, cancelable: true, ...init });
+    Object.defineProperty(ev, 'timeStamp', { value: performance.now() - ago });
+    el.dispatchEvent(ev);
+  };
+  const near = (at, ago, now = Date.now()) => assert.ok(Math.abs(now - at - ago) <= 25, `${now - at} ms ago, not ${ago}`);
+
+  test('a click has the time of its press', () => {
+    const btn = makeButton('send', 'Send');
+    fire(btn, 'mousedown', 90); fire(btn, 'mouseup', 7); fire(btn, 'click', 7, { detail: 1 });
+    assert.equal(recorded.length, 1);
+    near(recorded[0].action.capturedAt, 90);
+  });
+  test('a click without a press of its own has the time of the event, and an old press is not taken for it', () => {
+    const btn = makeButton('send', 'Send');
+    fire(btn, 'click', 40);
+    near(recorded[0].action.capturedAt, 40);
+    const other = makeButton('other', 'Other');
+    fire(other, 'mousedown', 4000); fire(btn, 'contextmenu', 30, { button: 2 });
+    near(recorded[1].action.capturedAt, 30);
+  });
+  test('a key has the time it went down', () => {
+    fire(document.body, 'keydown', 50, { key: 'ArrowDown' });
+    assert.equal(recorded[0].action.actionType, 'press');
+    near(recorded[0].action.capturedAt, 50);
+  });
+  test('a step never comes before the one recorded before it', () => {
+    const btn = makeButton('send', 'Send'), list = document.createElement('select');
+    list.innerHTML = '<option>S<option>M'; document.body.appendChild(list);
+    fire(btn, 'mousedown', 90);
+    list.value = 'M'; fire(list, 'change', 20);
+    fire(btn, 'click', 5, { detail: 1 });
+    assert.deepEqual(recorded.map(r => r.action.actionType), ['select', 'click']);
+    assert.equal(recorded[1].action.capturedAt, recorded[0].action.capturedAt + 1);
+  });
+  test('an event without a usable time is made now', async () => {
+    const { happenedAt } = await import('./eventTime.js');
+    for (const ev of [null, {}, { timeStamp: 0 }, { timeStamp: performance.now() + 5000 }, { timeStamp: performance.now() - 60000 }]) assert.equal(happenedAt(ev, 1000000), 1000000);
+    assert.equal(happenedAt({ timeStamp: performance.now() - 100 }, 1000000) <= 999900, true);
+  });
+});

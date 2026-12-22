@@ -103,3 +103,20 @@ export function sharedTrigger(requests = [], stepLog = {}) {
   }
   return found ? { step: found.step, title: groupTitle({ ...found, repeat: repeatOf(found.step, found.label, stepLog) }) } : null;
 }
+
+// How long a check waits for its request, in seconds, or null for the usual time (10 s). A
+// request that came late after its step comes late in a run too: a chat's answer was
+// reported 17.6 s after the question, the check gave up at 10 s and then blamed the only
+// request to that address it had seen, which was another one.
+// Twice what it took, in steps of 5 s; a run goes on as soon as the request is there.
+const USUAL_S = 10, LONGEST_S = 120;
+export function waitSecondsFor(requests = []) {
+  let longest = 0;
+  for (const r of requests) {
+    const began = (r._rich === false ? r.startedAt : r.startedAt ?? r.ts) || 0;
+    if (!began || !r.anchorCapturedAt || began <= r.anchorCapturedAt) continue;
+    longest = Math.max(longest, began - r.anchorCapturedAt + (Number(r.duration) > 0 ? Number(r.duration) : 0));
+  }
+  const seconds = Math.min(LONGEST_S, Math.ceil((longest * 2) / 5000) * 5);
+  return seconds > USUAL_S ? seconds : null;
+}

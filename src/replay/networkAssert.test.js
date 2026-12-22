@@ -145,6 +145,12 @@ describe('call count, warnings, redirects', () => {
     assert.match(r.visualComparison.warnings[0], /warn only/);
   });
 
+  test('another message to the same address with other content is no warning', () => {
+    const log = [ev({ ts: 1000, requestBody: '{"name":"Welcome"}' }), ev({ ts: 1050, status: 0, requestBody: null }), ev({ ts: 1100, requestBody: '{"name":"Results"}' })];
+    const r = evaluateNetworkRequestOnce({ urlPattern: '*/api/cart*', checks: [{ field: 'requestBody', path: '$.name', op: 'equals', value: 'Results' }] }, 5, log, timeline);
+    assert.ok(!r.warned); assert.equal(r.visualComparison.matched[0].requestBody, '{"name":"Results"}');
+  });
+
   test('first-passing reports the other matching calls that failed', () => {
     const log = [ev({ ts: 1000, status: 500 }), ev({ ts: 1100, status: 200 })];
     const r = evaluateNetworkRequestOnce({ urlPattern: '*/api/cart*', checks: [{ field: 'status', op: 'equals', value: '200' }] }, 5, log, timeline);

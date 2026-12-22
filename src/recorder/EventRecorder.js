@@ -1,3 +1,4 @@
+import { happenedAt } from './eventTime.js';
 import { buildAction, buildAssertionAction, buildTextAssertionAction, buildDragAction, buildDragOffsetAction, buildScrollAction, buildPressAction, buildHoverAction, resolveClickTarget, resetSequence } from './ActionBuilder.js';
 import { extractValue, uploadValue, isFillable, isTextEntry, isContentEditable, editingHost, secretFieldName } from './ValueExtractor.js';
 import { generateSelectors } from '../selectors/SelectorGenerator.js';
@@ -308,6 +309,20 @@ class EventRecorder {
 
   // Every step except scrolls goes out through here, so the hover tracker knows a step was
   // recorded (what appears after it is that step's doing, not a hover's).
+  // The time of a step the person makes now: when they did it (recorder/eventTime.js), and after
+  // the step before it, which can have been recorded between the press of a button and its click
+  // (a field whose `change` came when it lost the focus). `room`: for the hovers it needs first.
+  _stepTime(at, room = 0) { return Math.max(at, (this._lastStepAt || 0) + 1 + room); }
+
+  // A click is made with the press: a page can act on the press already, and a run's click
+  // presses too. Without a press of its own (a script, the keyboard) it is the key's time, or
+  // the event's.
+  _clickTime(event, now) {
+    const pressed = this._pressed;
+    if ((event.type === 'click' || event.type === 'dblclick') && event.detail > 0 && pressed && now - pressed.at < 5000) return pressed.at;
+    return this._pendingEnter ? this._pendingEnter.at : happenedAt(event, now);
+  }
+
   _emit(action, element) {
     // A click or key still waiting to see whether it did anything comes first, or not at all.
     this._settleHeld();
@@ -323,6 +338,7 @@ class EventRecorder {
       if (said) action.visualCheckData = said;
     }
     this._hover.noteStep();
+    if (action && action.capturedAt) this._lastStepAt = Math.max(this._lastStepAt || 0, action.capturedAt);
     this.onAction(action, element);
   }
 
@@ -444,7 +460,7 @@ class EventRecorder {
       let locatorValues = this._preFill && this._preFill.el === el ? this._preFill.locatorValues : null;
       this._preFill = null;
       if (!locatorValues) { try { locatorValues = generateSelectors(el); } catch { locatorValues = []; } }
-      this._pendingFill = { el, startedAt: Date.now(), value: '', locatorValues, typed: false };
+      this._pendingFill = { el, startedAt: this._cameFromKey(el) ? this._keyIn.at : happenedAt(event), value: '', locatorValues, typed: false };
     }
     this._secretOf(el);
     if (this._cameFromKey(el)) this._pendingFill.typed = true;
@@ -462,11 +478,11 @@ class EventRecorder {
   // saw the keys of the shortcut). Text that arrives with no key (a paste from the menu,
   // a drop, the browser's autofill chosen with the mouse, a date picker, a script) is not
   // typed. One typed character makes the whole fill typed: a field takes one fill step.
-  _noteKeyIn(target) {
+  _noteKeyIn(target, at = Date.now()) {
     let el = target;
     if (!el || !isFillable(el)) { this._keyIn = null; return; }
     if (el.tagName !== 'INPUT' && el.tagName !== 'TEXTAREA') el = editingHost(el) || el;
-    this._keyIn = { el, at: Date.now() };
+    this._keyIn = { el, at };
   }
   _cameFromKey(el) {
     const k = this._keyIn;
@@ -638,27 +654,29 @@ class EventRecorder {
     const target = resolveClickTarget(raw);
     const synthetic = { type, target };
     if (this._isDuplicate(synthetic)) return;
+    let at = this._clickTime(event, now);
     this._resolveToggleClick(); // an earlier held click comes first
     this.flushPendingFill();
+    at = this._stepTime(at);
     let hoverStep = null;
     if (type === 'click') {
       const label = typeof target.closest === 'function' ? target.closest('label') : null;
       if (label && label.control && label.control !== raw) this._labelForward = { control: label.control, at: now };
       const hovered = this._hover.hoversBeforeClick(target, now);
-      if (hovered.length) hoverStep = () => this.recordHovers(hovered, now);
+      if (hovered.length) { at = this._stepTime(at, hovered.length); hoverStep = () => this.recordHovers(hovered, at); }
       const control = isToggle(raw) ? raw : (label && isToggle(label.control) ? label.control : null);
       if (control && !control.disabled && isElementVisible(control)) {
         if (hoverStep) hoverStep();
         let locatorValues = null;
         try { locatorValues = generateSelectors(target); } catch { /* generated when recorded */ }
-        const held = { control, target, at: now, locatorValues };
+        const held = { control, target, at, locatorValues };
         held.timer = setTimeout(() => { if (this._toggleClick === held) this._resolveToggleClick(); }, 0);
         this._toggleClick = held;
         this._hover.noteClick(now, target);
         return;
       }
     }
-    const action = buildAction(synthetic, { capturedAt: now, secretName: this._secretOf(target), clickPoint: clickPointIn(target, event) });
+    const action = buildAction(synthetic, { capturedAt: at, secretName: this._secretOf(target), clickPoint: clickPointIn(target, event) });
     // A click with a key held (add to the selection, open in a new tab) is its own step.
     const keys = type === 'click' ? [event.ctrlKey && 'Control', event.metaKey && 'Meta', event.shiftKey && 'Shift'].filter(Boolean) : [];
     if (keys.length) { action.actionType = 'element'; action.value = JSON.stringify({ do: 'click', keys: keys.map(k => (k === 'Control' || k === 'Meta' ? 'ControlOrMeta' : k)) }); }
@@ -698,7 +716,7 @@ class EventRecorder {
     this.flushPendingFill();
     const syntheticEvent = { type: 'click', target: btn };
     if (this._isDuplicate(syntheticEvent)) return;
-    this._emit(buildAction(syntheticEvent), btn);
+    this._emit(buildAction(syntheticEvent, { capturedAt: this._stepTime(this._clickTime(event, Date.now())) }), btn);
   }
 
   // Element-to-element drag: dragstart's target is the source, the matching drop's
@@ -718,7 +736,7 @@ class EventRecorder {
     const sourceEl = this._dragSourceElement;
     this._dragSourceElement = null;
     this.flushPendingFill();
-    this._emit(buildDragAction(sourceEl, event.target), sourceEl);
+    this._emit({ ...buildDragAction(sourceEl, event.target), capturedAt: this._stepTime(happenedAt(event)) }, sourceEl);
   }
 
   // Pixel-based drag: a mousedown→mouseup pair that moved more than the threshold is
@@ -735,7 +753,7 @@ class EventRecorder {
     const target = resolveClickTarget(event.target);
     let locatorValues = null;
     try { locatorValues = generateSelectors(target); } catch { /* no fallback click then */ }
-    this._pressed = { target, locatorValues, at: Date.now(), clicked: false };
+    this._pressed = { target, locatorValues, at: happenedAt(event), clicked: false };
   }
 
   _handleMouseUp(event) {
@@ -758,7 +776,7 @@ class EventRecorder {
     // Sweeping the pointer over text selects it; that is not a drag of anything.
     if (isTextSelectionDrag({ before: selection, after: selectedText(), fieldRange: hasFieldSelection(target) })) return;
     this.flushPendingFill();
-    this._emit(buildDragOffsetAction(target, deltaX, deltaY), target);
+    this._emit({ ...buildDragOffsetAction(target, deltaX, deltaY), capturedAt: this._stepTime(happenedAt(event)) }, target);
   }
 
   // The click for a press whose target was removed or hidden by its own handler.
@@ -767,7 +785,7 @@ class EventRecorder {
     pressed.clicked = true;
     if (this._pressed === pressed) this._pressed = null;
     this.flushPendingFill();
-    this._emit(buildAction({ type: 'click', target: pressed.target }, { capturedAt: pressed.at, locatorValues: pressed.locatorValues }), pressed.target);
+    this._emit(buildAction({ type: 'click', target: pressed.target }, { capturedAt: this._stepTime(pressed.at), locatorValues: pressed.locatorValues }), pressed.target);
   }
 
   // ---- Keys ---------------------------------------------------------------------------
@@ -776,7 +794,7 @@ class EventRecorder {
 
   _handleKeydown(event) {
     if (!this.isActive || this.suppressed || this.assertMode || this._isExtensionElement(event.target)) return;
-    this._noteKeyIn(event.target); // before anything below returns: an IME's keys bring text too
+    this._noteKeyIn(event.target, happenedAt(event)); // before anything below returns: an IME's keys bring text too
     if (event.isComposing || event.keyCode === 229) return; // an IME is composing text
     // A key the extension's own UI is about to act on (Escape closing its check prompt or
     // a panel) is not something the user did to the page.
@@ -784,6 +802,7 @@ class EventRecorder {
     const el = event.target;
     const key = keyToPress(event, { textEntry: isTextEntry(el), takesKeys: !shortcutKeyAllowed(el), mac: /Mac/.test(navigator.platform || '') });
     if (!key) return;
+    const at = happenedAt(event);
     this._resolvePendingEnter(); // a held-down Enter: settle the previous one first
 
     if (event.key === 'Enter' && !event.ctrlKey && !event.metaKey) {
@@ -797,7 +816,7 @@ class EventRecorder {
       if (!multiline) this.flushPendingFill();
       let locatorValues = null;
       try { locatorValues = generateSelectors(el); } catch { /* resolved at record time */ }
-      const pending = { el: (el.tagName !== 'INPUT' && el.tagName !== 'TEXTAREA' && editingHost(el)) || el, target: el, key, at: Date.now(), locatorValues, handled: false, typed: false };
+      const pending = { el: (el.tagName !== 'INPUT' && el.tagName !== 'TEXTAREA' && editingHost(el)) || el, target: el, key, at, locatorValues, handled: false, typed: false };
       this._pendingEnter = pending;
       setTimeout(() => { if (this._pendingEnter === pending) this._resolvePendingEnter(); }, 0);
       return;
@@ -809,13 +828,13 @@ class EventRecorder {
       let open = true;
       try { open = somethingToClose(document, (node) => this._isExtensionElement(node)); } catch { open = true; }
       if (!open) {
-        const press = buildPressAction(el, key);   // named now: the page before the key
-        this._hold(() => { this.flushPendingFill(); this._emit(press, el); }, { since: Date.now(), focus: true });
+        const press = buildPressAction(el, key, this._stepTime(at));   // named now: the page before the key
+        this._hold(() => { this.flushPendingFill(); this._emit(press, el); }, { since: at, focus: true });
         return;
       }
     }
     this.flushPendingFill();
-    this._emit(buildPressAction(el, key), el);
+    this._emit(buildPressAction(el, key, this._stepTime(at)), el);
   }
 
   _resolvePendingEnter() {
@@ -826,7 +845,7 @@ class EventRecorder {
     this.flushPendingFill(); // the message typed before Enter sent it
     // The chain taken at keydown: Enter's own effect (the message it sent, the list it
     // opened) must not become part of the selector.
-    this._emit(buildPressAction(pending.target, pending.key, pending.at, pending.locatorValues && pending.locatorValues.length ? { locatorValues: pending.locatorValues } : {}), pending.target);
+    this._emit(buildPressAction(pending.target, pending.key, this._stepTime(pending.at), pending.locatorValues && pending.locatorValues.length ? { locatorValues: pending.locatorValues } : {}), pending.target);
   }
 
   _buildAssertion(event) {

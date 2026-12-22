@@ -85,3 +85,16 @@ test('a new page goes on from the last step recorded, not from the last step the
   // The request of the new page is then listed under the step that made the page load.
   assert.equal(triggerStepFor(resumeCount({ storedCount: 3, workerCount: 5, stepLog: log }), log).label, 'Click “Sign in”');
 });
+
+test('a request that came late after its step is waited for longer, any other the usual time', async () => {
+  const { waitSecondsFor } = await import('./networkSteps.js');
+  const at = (late, duration = 40, more = {}) => ({ _rich: true, ts: 1000000 + late, duration, anchorCapturedAt: 1000000, ...more });
+  assert.equal(waitSecondsFor([at(217)]), null);
+  assert.equal(waitSecondsFor([at(5000, 0)]), null);
+  assert.equal(waitSecondsFor([at(17656)]), 40);
+  assert.equal(waitSecondsFor([at(200), at(8000)]), 20, 'the latest of those chosen');
+  assert.equal(waitSecondsFor([at(200, 9000)]), 20, 'a slow answer counts');
+  assert.equal(waitSecondsFor([at(600000)]), 120, 'never without end');
+  assert.equal(waitSecondsFor([at(-7), { ts: 5 }, { _rich: false, ts: 1090000, startedAt: null, anchorCapturedAt: 1000000 }]), null, 'nothing known, nothing changed');
+  assert.equal(waitSecondsFor(), null);
+});

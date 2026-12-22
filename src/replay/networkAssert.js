@@ -109,8 +109,10 @@ export function describeCandidate(c, checkResults) {
 export function collectWarnings(spec, results, checkable, passingIndex) {
   const warnings = [];
   for (const r of results || []) if (r.warned) warnings.push(`${r.field}${r.path ? ` ${r.path}` : r.name ? ` "${r.name}"` : ''}[${r.op}] missed (warn only): expected ${JSON.stringify(r.expected)}, got ${JSON.stringify(r.actual)}${r.message ? ` (${r.message})` : ''}`);
+  // Another call that was answered with an error, which the first passing one would hide. One that only says
+  // something else is another message to the same address (analytics, GraphQL): nothing is wrong with it.
   if (checkable && checkable.length > 1 && passingIndex != null) {
-    const failing = checkable.filter((c, i) => i !== passingIndex && !evaluateSpec(spec, c).every(r => r.passed));
+    const failing = checkable.filter((c, i) => i !== passingIndex && Number(c.status) >= 400 && !evaluateSpec(spec, c).every(r => r.passed));
     if (failing.length) warnings.push(`${failing.length} of ${checkable.length} matching call(s) did not pass; the check passed on call #${passingIndex + 1}`);
   }
   return warnings;

@@ -1,3 +1,4 @@
+import { happenedAt } from './eventTime.js';
 import { generateSelectors, detectLocatorType } from '../selectors/SelectorGenerator.js';
 import { extractValue, detectInputType, secretFieldName, assertionValue } from './ValueExtractor.js';
 import { textSample } from '../selectors/shadowQuery.js';
@@ -52,7 +53,7 @@ export function buildAction(event, overrides = {}) {
     value: overrides.value !== undefined ? overrides.value : extractValue({ target: el }, actionType), visualCheckData: overrides.visualCheckData || null,
     // A fill is stamped with the moment typing started (passed in by the recorder), so a
     // request the page fires while the user types sorts after the fill, not before it.
-    capturedAt: overrides.capturedAt ?? Date.now(),
+    capturedAt: overrides.capturedAt ?? happenedAt(event),
   };
   // Where in the element a pointer step landed (EventRecorder clickPointIn).
   if (POINTER_TYPES.has(actionType) && overrides.clickPoint) action.clickPoint = overrides.clickPoint;
