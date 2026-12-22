@@ -2,6 +2,7 @@ import { JSDOM } from 'jsdom';
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { installDialogInterceptor, describeDialog } from './dialogInterceptor.js';
+import { hearPage, pageSender } from './pageChannel.js';
 import { installNetworkInterceptor } from './networkInterceptorCore.js';
 
 // A window whose native dialogs are stand-ins we control (jsdom's own only log "not implemented").
@@ -96,15 +97,13 @@ describe('installDialogInterceptor', () => {
 describe('dialogs through the interceptor queue', () => {
   test('queued until QA_CS_READY, then posted as QA_DIALOG_EVENT', async () => {
     const { win } = makeWindow({ confirm: true });
-    // jsdom's postMessage leaves `source` unset; deliver same-window messages the way a browser does.
-    win.postMessage = (data) => { win.dispatchEvent(new win.MessageEvent('message', { data, source: win, origin: 'https://example.com' })); };
     const received = [];
-    win.addEventListener('message', (ev) => { if (ev.data?.type === 'QA_DIALOG_EVENT') received.push(ev.data.dialog); });
+    hearPage(win, (m) => { if (m.type === 'QA_DIALOG_EVENT') received.push(m.dialog); });
     installNetworkInterceptor(win);
     win.confirm('Leave the page?');
     await new Promise(r => setTimeout(r, 20));
     assert.equal(received.length, 0, 'held back until the content script listens');
-    win.postMessage({ type: 'QA_CS_READY' }, '*');
+    pageSender(win)({ type: 'QA_CS_READY' });
     await new Promise(r => setTimeout(r, 30));
     assert.equal(received.length, 1);
     assert.equal(received[0].type, 'confirm');

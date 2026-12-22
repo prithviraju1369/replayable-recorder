@@ -32,6 +32,9 @@ export function errorText(error) {
   if (!message) return name;
   return message.startsWith(`${name}:`) ? message : `${name}: ${message}`;
 }
+// A page that writes the same line without end (a loop of its own) is not reported without end.
+const SAME_LINE_MAX = 20;
+const LINES_MAX = 1000;
 const clip = (text) => { const t = String(text ?? ''); return t.length > TEXT_MAX ? t.slice(0, TEXT_MAX) : t; };
 
 // `post({ kind, text, at })` delivers one error (the interceptor's queue-until-ready channel).
@@ -39,7 +42,15 @@ export function installPageErrorCapture(win, post) {
   if (win.__qaPageErrorCapture) return win.__qaPageErrorCapture;
   const api = { installed: true };
   try { Object.defineProperty(win, '__qaPageErrorCapture', { value: api, configurable: true, enumerable: false }); } catch { win.__qaPageErrorCapture = api; }
-  const report = (kind, text) => { try { const t = clip(text).trim(); if (t) post({ kind, text: t, at: Date.now() }); } catch { /* reporting must never break the page */ } };
+  const times = new Map();
+  const report = (kind, text) => {
+    try {
+      const t = clip(text).trim(), n = (times.get(t) || 0) + 1;
+      if (!t || n > SAME_LINE_MAX || (n === 1 && times.size >= LINES_MAX)) return;
+      times.set(t, n);
+      post({ kind, text: t, at: Date.now() });
+    } catch { /* reporting must never break the page */ }
+  };
   // Whether this was listening from the page's start. Put in place after the page had
   // begun (recording started on a page that was already open), the errors its scripts
   // logged while loading were never heard: said once, so nobody reads "none" as "none".

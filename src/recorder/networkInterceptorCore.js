@@ -1,5 +1,5 @@
 // MAIN-world network interceptor: patches fetch, XMLHttpRequest, navigator.sendBeacon and
-// WebSocket on a window and posts one `QA_NETWORK_EVENT` per request with headers and
+// WebSocket on a window and sends one `QA_NETWORK_EVENT` (pageChannel.js) per request with headers and
 // bodies. `networkInterceptor.js` (the bundle entry) installs it on `window`; tests install
 // it on a jsdom window. It also carries the native-dialog hook (dialogInterceptor.js), which
 // needs the same MAIN world, document_start timing and queue.
@@ -19,6 +19,7 @@ import { redactBodyText } from './bodyRedaction.js';
 import { installDialogInterceptor } from './dialogInterceptor.js';
 import { installDownloadCapture } from './downloadCapture.js';
 import { installPageErrorCapture } from './pageErrorCapture.js';
+import { hearPage, pageSender } from './pageChannel.js';
 
 export const BODY_READ_TIMEOUT_MS = 8000;
 export const BODY_READ_CAP_CHARS = 64 * 1024; // read a little past the 50 KB record cap, then stop
@@ -36,16 +37,17 @@ export function installNetworkInterceptor(win) {
   // API calls keep their headers and bodies.
   let listenerReady = false;
   const queue = [];
-  win.addEventListener('message', (ev) => {
-    if (ev.source !== win || !ev.data || ev.data.type !== 'QA_CS_READY') return;
+  const send = pageSender(win);
+  hearPage(win, (message) => {
+    if (message.type !== 'QA_CS_READY') return;
     listenerReady = true;
-    while (queue.length) win.postMessage(queue.shift(), '*');
+    while (queue.length) send(queue.shift());
   });
   // One queue for everything this script reports (requests and native dialogs), so the
   // content script receives them in the order they happened.
   function post(message) {
     if (!listenerReady) { if (queue.length < MAX_QUEUE) queue.push(message); return; }
-    win.postMessage(message, '*');
+    send(message);
   }
   function emit(event) {
     // Pages fetch relative URLs; webRequest (and the runner's assertions) see absolute ones.
@@ -107,7 +109,7 @@ export function installNetworkInterceptor(win) {
   }
 
   // In case the content script attached first, let it answer.
-  win.postMessage({ type: 'QA_INTERCEPTOR_HELLO' }, '*');
+  send({ type: 'QA_INTERCEPTOR_HELLO' });
 
   // --- fetch ---
   const _fetch = win.fetch;

@@ -2,23 +2,22 @@ import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 import { installNetworkInterceptor, readResponseBody } from './networkInterceptorCore.js';
+import { hearPage, pageSender } from './pageChannel.js';
 import { serializeRequestBody, redactHeaders, REDACTED } from './networkInterceptorHelpers.js';
 
 const tick = (ms = 20) => new Promise(r => setTimeout(r, ms));
 
-// A page-like window: Node's fetch primitives stand in for the browser's, same-window
-// postMessage is dispatched synchronously with a real `source` (jsdom leaves it unset),
-// and XHR.send is stubbed so no socket is opened.
+// A page-like window: Node's fetch primitives stand in for the browser's, and
+// XHR.send is stubbed so no socket is opened.
 function makeWindow({ fetchImpl } = {}) {
   const dom = new JSDOM('<!doctype html><html><body></body></html>', { url: 'https://shop.example.com/cart', runScripts: 'outside-only' });
   const win = dom.window;
   win.Response = Response; win.Request = Request; win.Headers = Headers;
   win.fetch = fetchImpl || (async () => new Response('{"ok":true}', { status: 200, headers: { 'content-type': 'application/json', 'set-cookie': 'sid=1' } }));
-  win.postMessage = (data) => { win.dispatchEvent(new win.MessageEvent('message', { data, source: win, origin: 'https://shop.example.com' })); };
   win.XMLHttpRequest.prototype.send = function () { setTimeout(() => this.dispatchEvent(new win.Event('loadend')), 0); };
   const events = [];
-  win.addEventListener('message', (ev) => { if (ev.data?.type === 'QA_NETWORK_EVENT') events.push(ev.data.event); });
-  const ready = () => win.postMessage({ type: 'QA_CS_READY' }, '*');
+  hearPage(win, (m) => { if (m.type === 'QA_NETWORK_EVENT') events.push(m.event); });
+  const ready = () => pageSender(win)({ type: 'QA_CS_READY' });
   return { win, events, ready };
 }
 

@@ -16,6 +16,7 @@ import { buildDesignCheckAction, buildWindowSizeAction, buildWaitAction, buildSp
 import { buildNavigationStep, buildHistorySteps, decideNavigationKind, loadNeedsStep } from '../recorder/navigationStep.js';
 import { makeOwnsKey } from '../recorder/ownKeys.js';
 import { makePageHold } from '../recorder/pageHold.js';
+import { hearPage, pageSender } from '../recorder/pageChannel.js';
 import { checkForKeys } from '../overlay/components/checkMenu.js';
 import { watchHistoryMoves, watchLeaving, decideLoadedMove } from '../recorder/historyMoves.js';
 import { signedInSign, morePagesSign, SIGNED_IN_LINE } from '../recorder/pageSigns.js';
@@ -4075,7 +4076,8 @@ async function startFrameSide() {
 // announced only once a recording in progress has been restored, so the recorder exists
 // (and the step count is right) when the queue is flushed.
 let relayReady = false;
-function announceRelayReady() { relayReady = true; window.postMessage({ type: 'QA_CS_READY' }, '*'); }
+const tellPage = pageSender(window);
+function announceRelayReady() { relayReady = true; tellPage({ type: 'QA_CS_READY' }); }
 // A prerendered page (Chrome loads likely next pages in the background) is not on screen
 // yet: recording starts when it is shown, or its load would become a step the user never took.
 const whenShown = () => (document.prerendering ? new Promise(resolve => document.addEventListener('prerenderingchange', resolve, { once: true })) : Promise.resolve());
@@ -4094,33 +4096,34 @@ restoreSettled.finally(announceRelayReady);
 // Relay MAIN-world interceptor events to the background SW.
 // The same event is merged into the live list here, so the panel shows headers and
 // bodies immediately instead of only after a reload re-hydrates from the SW buffer.
-window.addEventListener('message', (ev) => {
-  if (ev.source !== window || !ev.data) return;
-  if (ev.data.type === 'QA_INTERCEPTOR_HELLO') { if (relayReady) window.postMessage({ type: 'QA_CS_READY' }, '*'); return; }
-  if (ev.data.type === 'QA_PAGE_ERROR') {
+// Heard inside the page's own call (a request, a console line), so handled once that is over.
+hearPage(window, (message) => queueMicrotask(() => onCaptured(message)));
+function onCaptured(data) {
+  if (data.type === 'QA_INTERCEPTOR_HELLO') { if (relayReady) tellPage({ type: 'QA_CS_READY' }); return; }
+  if (data.type === 'QA_PAGE_ERROR') {
     // The page's top frame keeps the page's errors; an iframe hands its own over.
-    if (IS_TOP_FRAME) notePageError(ev.data.error);
-    else if (ev.data.error && ev.data.error.kind !== 'hearing') chrome.runtime.sendMessage({ type: 'PAGE_ERROR_EVENT', error: ev.data.error }).catch(() => {});
+    if (IS_TOP_FRAME) notePageError(data.error);
+    else if (data.error && data.error.kind !== 'hearing') chrome.runtime.sendMessage({ type: 'PAGE_ERROR_EVENT', error: data.error }).catch(() => {});
     return;
   }
-  if (ev.data.type === 'QA_DOWNLOAD_EVENT') {
+  if (data.type === 'QA_DOWNLOAD_EVENT') {
     // The service worker joins this with what it sees itself and tells the page that
     // records (or the run in this browser): one place for every sign of a download.
-    chrome.runtime.sendMessage({ type: 'DOWNLOAD_EVENT', download: ev.data.download }).catch(() => {});
+    chrome.runtime.sendMessage({ type: 'DOWNLOAD_EVENT', download: data.download }).catch(() => {});
     return;
   }
-  if (ev.data.type === 'QA_DIALOG_EVENT') {
+  if (data.type === 'QA_DIALOG_EVENT') {
     // An iframe has no recorder; the service worker hands its dialogs to the top frame.
-    if (IS_TOP_FRAME) recordDialog(ev.data.dialog);
-    else chrome.runtime.sendMessage({ type: 'DIALOG_EVENT', dialog: ev.data.dialog }).catch(() => {});
+    if (IS_TOP_FRAME) recordDialog(data.dialog);
+    else chrome.runtime.sendMessage({ type: 'DIALOG_EVENT', dialog: data.dialog }).catch(() => {});
     return;
   }
-  if (ev.data.type !== 'QA_NETWORK_EVENT') return;
+  if (data.type !== 'QA_NETWORK_EVENT') return;
   // The step anchor is only known here: the step that was current when the request
   // STARTED (the interceptor stamps the start). The service worker buffers the event with
   // it so a re-hydrated copy after navigation keeps the right window. Iframes have no step
   // history; the top frame re-anchors their events when it merges them.
-  const raw = ev.data.event;
+  const raw = data.event;
   // Field names were handled in the page; here the values the user typed into secret
   // fields are known, and are removed wherever else they turn up (a JSON login body that
   // calls the field "credential", a query string).
@@ -4139,7 +4142,7 @@ window.addEventListener('message', (ev) => {
   uiState.networkEvents = NetworkCapture.getEvents();
   uiState.networkUntrackedCount = NetworkCapture.untrackedCount();
   updateUI();
-});
+}
 
 // Dashboard bridge: the Replayable dashboard asks whether the extension is installed and
 // hands it a session to run in this browser. Only same-window messages are honoured, and

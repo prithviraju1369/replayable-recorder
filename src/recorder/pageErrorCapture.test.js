@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 import { installPageErrorCapture, describeValue, errorText } from './pageErrorCapture.js';
 import { installNetworkInterceptor } from './networkInterceptorCore.js';
+import { hearPage, pageSender } from './pageChannel.js';
 
 const page = () => new JSDOM('<!doctype html><body><img id="pic"></body>', { url: 'https://shop.test/', runScripts: 'outside-only' }).window;
 
@@ -78,17 +79,40 @@ test('a failure in reporting never reaches the page', () => {
 test('the interceptor reports page errors through its queue, in order with everything else', () => {
   const win = page();
   const posted = [];
-  win.postMessage = (message) => { posted.push(message); };
+  hearPage(win, (message) => { posted.push(message); });
   win.console.error = () => {};
   installNetworkInterceptor(win);
   win.console.error('early error, before the content script listens');
   assert.equal(posted.some(m => m.type === 'QA_PAGE_ERROR'), false, 'held until the content script says it is ready');
-  win.dispatchEvent(new win.MessageEvent('message', { data: { type: 'QA_CS_READY' }, source: win }));
+  pageSender(win)({ type: 'QA_CS_READY' });
   const errors = posted.filter(m => m.type === 'QA_PAGE_ERROR' && m.error.kind !== 'hearing');
   assert.equal(errors.length, 1);
   assert.equal(errors[0].error.text, 'early error, before the content script listens');
   win.console.error('later');
   assert.equal(posted.filter(m => m.type === 'QA_PAGE_ERROR' && m.error.kind !== 'hearing').length, 2);
+});
+
+test('a page that logs an error for every message it hears gets none from us, so it cannot answer us for ever', async () => {
+  const win = page();
+  let heard = 0;
+  win.console.error = () => {};
+  installNetworkInterceptor(win);
+  win.addEventListener('message', () => { heard++; win.console.error('Unexpected message source'); });
+  const posted = [];
+  hearPage(win, (m) => { if (m.type === 'QA_PAGE_ERROR' && m.error.kind === 'console') posted.push(m.error.text); });
+  pageSender(win)({ type: 'QA_CS_READY' });
+  win.console.error('one');
+  await new Promise(r => setTimeout(r, 60));
+  assert.deepEqual([heard, posted], [0, ['one']]);
+});
+
+test('the same line written again and again is reported a few times, another line still is', () => {
+  const win = page(), seen = [];
+  win.console.error = () => {};
+  installPageErrorCapture(win, (e) => { if (e.kind === 'console') seen.push(e.text); });
+  for (let i = 0; i < 5000; i++) win.console.error('loop');
+  win.console.error('something else');
+  assert.equal(seen.length, 21); assert.equal(seen.at(-1), 'something else');
 });
 
 test('put in place on a page that had already loaded, it says that what was logged before was not heard', () => {
