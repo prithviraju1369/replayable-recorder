@@ -424,6 +424,13 @@ describe('key presses', () => {
     assert.equal(keyToPress({ key: 'Tab' }), null);
     assert.equal(keyToPress({ key: 'Shift', shiftKey: true }), null);
     assert.equal(keyToPress({ key: 'k', metaKey: true }), 'Meta+k');
+    // A shortcut is kept as the shortcut key of whatever computer the test runs on.
+    assert.equal(keyToPress({ key: 'k', metaKey: true }, { mac: true }), 'ControlOrMeta+k');
+    assert.equal(keyToPress({ key: 'K', ctrlKey: true, shiftKey: true }, { mac: false }), 'ControlOrMeta+Shift+k');
+    assert.equal(keyToPress({ key: 'k', ctrlKey: true }, { mac: true }), 'Control+k', 'Ctrl on a Mac is its own key');
+    assert.equal(keyToPress({ key: 'k', metaKey: true }, { mac: false }), 'Meta+k');
+    assert.equal(keyToPress({ key: 'f', ctrlKey: true, metaKey: true }, { mac: true }), 'Control+Meta+f');
+    assert.equal(keyToPress({ key: 'v', ctrlKey: true }, { textEntry: true, mac: false }), null);
     assert.equal(keyToPress({ key: 'A', ctrlKey: true }), 'Control+a');
     assert.equal(keyToPress({ key: 'K', ctrlKey: true, shiftKey: true }), 'Control+Shift+k');
     assert.equal(keyToPress({ key: 'v', ctrlKey: true }, { textEntry: true }), null, 'paste: the fill has the text');
@@ -505,7 +512,7 @@ describe('key presses', () => {
     key(document.body, 'k', { metaKey: true });
     key(input, 'x');
     assert.deepEqual(types(), ['fill', 'press', 'press', 'press']);
-    assert.deepEqual(recorded.slice(1).map(r => r.action.value), ['ArrowDown', 'Escape', 'Meta+k']);
+    assert.deepEqual(recorded.slice(1).map(r => r.action.value), ['ArrowDown', 'Escape', /Mac/.test(navigator.platform || '') ? 'ControlOrMeta+k' : 'Meta+k']);
     assert.deepEqual(recorded[3].action.locatorValues, [], 'a shortcut on the page has no locators');
     assert.equal(recorded[3].action.locatorType, null);
   });

@@ -71,7 +71,9 @@ const TEXT_EDIT_SHORTCUTS = new Set(['a', 'c', 'v', 'x', 'z', 'y', 'ArrowLeft', 
 // text field. `textEntry` says the focused element is one the keyboard types into;
 // `takesKeys` that a plain character may be going into something (see shortcutKeyAllowed;
 // the recorder passes its verdict). Pure.
-export function keyToPress({ key, ctrlKey = false, metaKey = false, altKey = false, shiftKey = false } = {}, { textEntry = false, takesKeys = textEntry } = {}) {
+// `mac`: the recording is made on a Mac (true) or not (false). A shortcut (Cmd there, Ctrl elsewhere) is kept
+// as `ControlOrMeta+k`: the test presses the one of the computer it runs on. The other of the two stays itself.
+export function keyToPress({ key, ctrlKey = false, metaKey = false, altKey = false, shiftKey = false } = {}, { textEntry = false, takesKeys = textEntry, mac = null } = {}) {
   if (!key || MODIFIER_KEYS.has(key) || key === 'Unidentified' || key === 'Dead' || key === 'Process') return null;
   const name = key === ' ' ? 'Space' : (key.length === 1 ? key.toLowerCase() : key);
   const withModifiers = (mods) => [...mods, name].join('+');
@@ -81,6 +83,7 @@ export function keyToPress({ key, ctrlKey = false, metaKey = false, altKey = fal
     // the history is the step ("Go back"), not a key pressed on the page as well.
     if (metaKey && !ctrlKey && HISTORY_SHORTCUTS.has(name) && !(textEntry && name.startsWith('Arrow'))) return null;
     if (textEntry && TEXT_EDIT_SHORTCUTS.has(name)) return null;
+    if (mac != null && ctrlKey !== metaKey && metaKey === mac) return withModifiers(['ControlOrMeta', altKey && 'Alt', shiftKey && 'Shift'].filter(Boolean));
     return withModifiers([ctrlKey && 'Control', metaKey && 'Meta', altKey && 'Alt', shiftKey && 'Shift'].filter(Boolean));
   }
   if (altKey) return null; // Alt alone composes characters (macOS) or opens browser menus
@@ -768,7 +771,7 @@ class EventRecorder {
     // a panel) is not something the user did to the page.
     if (typeof this.ownsKey === 'function' && this.ownsKey(event)) return;
     const el = event.target;
-    const key = keyToPress(event, { textEntry: isTextEntry(el), takesKeys: !shortcutKeyAllowed(el) });
+    const key = keyToPress(event, { textEntry: isTextEntry(el), takesKeys: !shortcutKeyAllowed(el), mac: /Mac/.test(navigator.platform || '') });
     if (!key) return;
     this._resolvePendingEnter(); // a held-down Enter: settle the previous one first
 

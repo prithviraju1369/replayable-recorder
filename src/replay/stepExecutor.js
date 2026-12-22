@@ -385,14 +385,16 @@ export function rightClick(el) {
 // ── Keys ─────────────────────────────────────────────────────────────────────────────────
 // `press` values are in Playwright form: `Enter`, `Escape`, `ArrowDown`, `Control+a`.
 const KEY_CODES = { Enter: 13, Escape: 27, Tab: 9, Backspace: 8, Delete: 46, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40, Home: 36, End: 35, PageUp: 33, PageDown: 34, ' ': 32 };
-export function parseKeyCombo(combo) {
+// `ControlOrMeta+k` is Cmd on a Mac and Ctrl anywhere else, and so is `Meta+k` off a Mac, where it was
+// recorded (the runner's actionHandlers.js keyHere says the same).
+export function parseKeyCombo(combo, mac = /Mac/.test(globalThis.navigator?.platform || '')) {
   const raw = String(combo || '').trim();
   if (!raw) return null;
   // "Control++" is Control and the plus key.
   const parts = raw.endsWith('++') ? [...raw.slice(0, -2).split('+'), '+'] : raw === '+' ? ['+'] : raw.split('+');
   let key = parts.pop();
   if (key === 'Space') key = ' ';
-  const mods = new Set(parts);
+  const mods = new Set(parts.map(m => (m === 'ControlOrMeta' || (m === 'Meta' && !mac && !parts.includes('Control')) ? (mac ? 'Meta' : 'Control') : m)));
   const code = key.length === 1 ? (/[a-z]/i.test(key) ? `Key${key.toUpperCase()}` : /\d/.test(key) ? `Digit${key}` : key === ' ' ? 'Space' : '') : key;
   const keyCode = KEY_CODES[key] ?? (key.length === 1 ? key.toUpperCase().charCodeAt(0) : 0);
   return { key, code, keyCode, ctrlKey: mods.has('Control'), metaKey: mods.has('Meta'), shiftKey: mods.has('Shift'), altKey: mods.has('Alt') };

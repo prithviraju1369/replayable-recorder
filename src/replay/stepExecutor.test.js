@@ -416,7 +416,10 @@ describe('new step types', () => {
     assert.equal((await executeStep(act({ action_type: 'press', value: 'Control+a' }))).ok, true);
     document.removeEventListener('keydown', on);
     assert.deepEqual(seen, { key: 'a', ctrl: true, meta: false });
-    assert.deepEqual(parseKeyCombo('Meta+k'), { key: 'k', code: 'KeyK', keyCode: 75, ctrlKey: false, metaKey: true, shiftKey: false, altKey: false });
+    for (const [combo, mac, ctrl, meta] of [['ControlOrMeta+k', true, false, true], ['ControlOrMeta+k', false, true, false], ['Meta+k', false, true, false], ['Control+k', true, true, false]]) {
+      const k = parseKeyCombo(combo, mac); assert.deepEqual([k.key, k.ctrlKey, k.metaKey], ['k', ctrl, meta], `${combo} ${mac}`);
+    }
+    assert.deepEqual(parseKeyCombo('Meta+k', true), { key: 'k', code: 'KeyK', keyCode: 75, ctrlKey: false, metaKey: true, shiftKey: false, altKey: false });
     assert.equal(parseKeyCombo('ArrowDown').keyCode, 40);
     assert.equal((await executeStep(act({ action_type: 'press', value: '' }))).ok, false);
   });

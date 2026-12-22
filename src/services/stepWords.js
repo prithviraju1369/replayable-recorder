@@ -394,7 +394,8 @@ export function describeStep(a = {}, opts = null) {
   // never as something the person did ("Arrive on …" read like a thing to do).
   else if (type === 'wait-for-url') detail = `${a.value && !/^https?:/.test(a.value) ? clip(a.value, 48) : pathOf(a.value && /^https?:/.test(a.value) ? a.value : a.url)} (automatic)`;
   else if (type === 'fill') detail = a.value ? `“${clip(a.value, 28)}”` : null;
-  else if (type === 'press' || type === 'assert-url-contains' || type === 'assert-text-visible' || type === 'assert-text-not-visible') detail = a.value ? clip(a.value, 32) : null;
+  else if (type === 'press') detail = a.value ? keyWords(a.value) : null;
+  else if (type === 'assert-url-contains' || type === 'assert-text-visible' || type === 'assert-text-not-visible') detail = a.value ? clip(a.value, 32) : null;
   // "Check that “Add to cart” is shown" / "is not shown": never "visible" or "hidden".
   else if (type === 'assert-element-visible' || type === 'assert-element-not-visible') detail = checkSaid(a);
   else if (type === 'assert-network-request' || type === 'assert-network-not-called') {
@@ -450,6 +451,15 @@ export function stepSentence(a = {}, opts = null) {
 // imports; a test in the extension compares the two).
 // A comparison in words after its subject: "is “Paid”", "is more than 5", "is before
 // 2026-11-27". The same words as valueCompare.js opWords in the replay engines.
+// A key as people say it. A shortcut is pressed with Cmd on a Mac and with Ctrl anywhere else, wherever
+// it was recorded: "Ctrl+K (Cmd+K on a Mac)".
+export function keyWords(value) {
+  const parts = clip(value, 60).split('+'), either = (m) => m === 'ControlOrMeta' || m === 'Meta';
+  if (parts.length < 2 || !parts.slice(0, -1).some(either) || parts.includes('Control')) return clip(value, 32);
+  const last = parts.at(-1).length === 1 ? parts.at(-1).toUpperCase() : parts.at(-1);
+  const said = (k) => [...parts.slice(0, -1).map(m => (either(m) ? k : m)), last].join('+');
+  return `${said('Ctrl')} (${said('Cmd')} on a Mac)`;
+}
 export function compareWords(op, expected) {
   const bare = clip(expected, 80), q = `“${bare}”`;
   const words = { equals: `is ${q}`, notEquals: `is not ${q}`, contains: `contains ${q}`, notContains: `does not contain ${q}`, matches: `matches the pattern ${bare}`, notMatches: `does not match the pattern ${bare}`, empty: 'is empty', notEmpty: 'is not empty',
@@ -535,7 +545,9 @@ export function browserStepWords(s = {}, opts = null) {
 }
 export function browserCheckSentence(s = {}) {
   const n = `“${clip(s.name, 40)}”`;
-  const what = s.what === 'cookie' ? `the cookie ${n}` : s.what === 'tabs' ? 'the number of open tabs' : `${n} in the ${s.what === 'sessionStorage' ? 'session' : 'local'} storage`;
+  // A JavaScript value of the page; [*] is any entry of a list, so “is not” is about each of them.
+  const js = /\[\*\]/.test(String(s.name)) ? `${/^not(?!Empty)/.test(s.op) ? 'each' : 'one'} of “${clip(s.name, 60)}”` : `“${clip(s.name, 60)}”`;
+  const what = s.what === 'js' ? `${js} in the page’s JavaScript` : s.what === 'cookie' ? `the cookie ${n}` : s.what === 'tabs' ? 'the number of open tabs' : `${n} in the ${s.what === 'sessionStorage' ? 'session' : 'local'} storage`;
   return `${what} ${s.op === 'exists' ? 'is there' : s.op === 'notExists' ? 'is not there' : compareWords(s.op, s.value)}`;
 }
 
