@@ -358,10 +358,10 @@ export function createBrowserRunner(deps) {
   }
 
   // "Page address or title" (assert-page), with the runner's judging (valueCompare.js).
-  // A pattern for the page's text is the page's to answer (stepExecutor): the tab does not
-  // have the text.
+  // A check of the page's text or of a tag in its code is the page's to answer (stepExecutor):
+  // the tab has neither.
   function pageCheckReadsText(action) {
-    try { return (typeof action.value === 'string' ? JSON.parse(action.value) : action.value)?.what === 'text'; } catch { return false; }
+    try { return ['text', 'tag'].includes((typeof action.value === 'string' ? JSON.parse(action.value) : action.value)?.what); } catch { return false; }
   }
   async function assertPage(tabId, action) {
     const spec = parsePageSpec(action.value);

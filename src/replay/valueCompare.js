@@ -467,7 +467,7 @@ export function opShould(op, expected) {
 }
 
 // ── "Page address or title" (`assert-page`) ──────────────────────────────────
-// The step's `value` is JSON: { what: 'address' | 'title', op, value }, op one of
+// The step's `value` is JSON: { what: 'address' | 'title' | 'text' | 'tag', op, value }, op one of
 // equals | contains | notContains | matches. An address compares as written (its letters'
 // case counts, one closing slash does not); a title ignores case for contains.
 // `part` (address): one part of it: path | host | hostname | port | protocol | origin | search | hash.
@@ -482,6 +482,7 @@ export function parsePageSpec(value) {
   if (typeof value === 'string') {
     try { spec = JSON.parse(value); } catch (e) { throw new Error('The settings of this check cannot be read (its value is not valid JSON)'); }
   }
+  if (aboutTag(spec)) return parseTagSpec(spec);
   // The page's TEXT takes a pattern only: a plain text that should be on the page is the
   // older "Text is on the page" step, which looks for visible text.
   // Or whether a plain text is on the page at all, hidden parts included (textInPage): `present`, `absent`.
@@ -495,7 +496,10 @@ export function parsePageSpec(value) {
 // check of the page's text `text`: what the page shows (its body's innerText). There
 // `actual` is the part that matched, never the whole page.
 // For `present` and `absent` the engine says what it found: `there` (textInPage) and `shown`.
+// For a tag: `tags`, what tagsInPage read, the step's `clock` (tagClock) and the run's `secrets`; `over`
+// in the answer: looking again changes nothing.
 export function judgePage(spec, page) {
+  if (aboutTag(spec)) return judgeTags(spec, page && page.tags, page);
   if (textThere(spec)) {
     const there = !!(page && page.there), shown = !!(page && page.shown);
     return { passed: there === (spec.op === 'present'), actual: there ? (shown ? 'shown' : 'hidden') : '', note: there ? (shown ? 'it is there, and shown' : 'it is there, but hidden') : 'it is not there' };
@@ -550,17 +554,188 @@ export function textInPage(looked) {
   const edge = (el) => { if (!edges.has(el)) edges.set(el, el.tagName !== 'BR' && /^(inline$|contents$)/.test(getComputedStyle(el).display) ? '' : ' '); return edges.get(el); };
   return small(parts.map(p => (typeof p === 'string' ? p : edge(p))).join('')).replace(/\s+/g, ' ').includes(needle);
 }
+// ── A tag in the page's code (`assert-page`, what: 'tag') ─────────────────────
+// { what: 'tag', tag, which?, read?, op, value }: `tag` any tag's name (script, meta, link, iframe,
+// html…); `which` narrows a meta tag to its name or property ("description", "og:title") and a link
+// tag to its rel ("canonical"); `read` is what is looked at: an attribute's name, ':text', what the
+// tag holds (a script's code), or ':data', the structured data (JSON-LD) of the scripts that hold some. op: present | absent (the tag itself), exists | notExists (what is
+// looked at), equals | notEquals | contains | notContains | matches | notMatches.
+// EVERY such tag of the page is looked at: a positive op holds when one of them fits, a negative one
+// when none does ("no script comes from gtm.js" is not answered by the first script). A page has one
+// canonical address and one description: where it has two, all of them must fit.
+// An address (src, href) compares letter for letter, as it is written or whole, as the browser reads
+// it. Anything else ignores capitals for contains (NOINDEX is noindex), not for equals.
+const TAG_NOT = { absent: 'present', notExists: 'exists', notEquals: 'equals', notContains: 'contains', notMatches: 'matches' };
+export const TAG_OPS = ['present', 'absent', 'exists', 'notExists', 'equals', 'notEquals', 'contains', 'notContains', 'matches', 'notMatches'];
+export const TAG_NAME = /^[a-z][a-z0-9-]{0,60}$/i;
+const TAG_READ = /^(?::text|:data|[a-z_@:][a-z0-9_.:@-]{0,80})$/i;
+export const TAG_WITH_WHICH = ['meta', 'link'];
+export const aboutTag = (s) => !!s && s.what === 'tag';
+export const tagNever = (s) => aboutTag(s) && Object.prototype.hasOwnProperty.call(TAG_NOT, s.op);
+const tagAlone = (s) => /^(?:canonical|description)$/i.test(collapse(s.which));
+const tagItself = (s) => s.op === 'present' || s.op === 'absent';
+const TAG_BARE = ['present', 'absent', 'exists', 'notExists'];
+const isAddress = (read) => /^(?:src|href)$/i.test(String(read || ''));
+function parseTagSpec(spec) {
+  if (!TAG_NAME.test(String(spec.tag || '')) || !TAG_OPS.includes(spec.op)) throw new Error('This check does not say which tag of the page to look at');
+  if (!tagItself(spec) && !TAG_READ.test(String(spec.read || ''))) throw new Error('This check does not say what of the tag to look at');
+  if (!TAG_BARE.includes(spec.op) && collapse(spec.value) === '') throw new Error('This check does not say what the tag should have');
+  if (collapse(spec.which) !== '' && !TAG_WITH_WHICH.includes(String(spec.tag).toLowerCase())) throw new Error('This check names one of several tags in a way only a meta or a link tag has');
+  return spec;
+}
+// What the tags hold, read in the page. Self-contained (no outside names). `v` is what is looked at as
+// the page wrote it (null: the tag does not have it), `r` an address as the browser reads it. A tag of
+// an open shadow tree counts; `skip`: a selector of what is not the page's own (the recorder's toolbar).
+export function tagsInPage(looked) {
+  const MOST = 2000, LONGEST = 500000;
+  let room = 4000000;                     // of all of them together: a page may be hostile
+  const tag = String(looked.tag).toLowerCase(), read = looked.read || '', which = String(looked.which || '').trim().toLowerCase();
+  const PRIVATE = new RegExp(looked.private || '^$', 'i');
+  const all = [];
+  const gather = (root) => {
+    for (const el of root.querySelectorAll(tag)) all.push(el);
+    for (const el of root.querySelectorAll('*')) if (el.shadowRoot && !(looked.skip && el.closest(looked.skip))) gather(el.shadowRoot);
+  };
+  gather(document);
+  const own = (el) => {
+    if (looked.skip && el.closest(looked.skip)) return false;
+    if (read === ':data' && !/^application\/ld\+json\b/i.test(String(el.getAttribute('type') || '').trim())) return false;
+    if (!which) return true;
+    if (tag === 'link') return String(el.getAttribute('rel') || '').toLowerCase().split(/\s+/).includes(which);
+    return ['name', 'property', 'http-equiv', 'itemprop'].some(n => String(el.getAttribute(n) || '').trim().toLowerCase() === which);
+  };
+  const found = all.filter(own);
+  let cut = found.length > MOST;
+  const list = found.slice(0, MOST).map((el) => {
+    // A password field's content never leaves the page.
+    if (el.tagName === 'INPUT' && String(el.type).toLowerCase() === 'password' && read.toLowerCase() === 'value') return { v: null };
+    let v = !read ? '' : read === ':text' || read === ':data' ? String(el.textContent == null ? '' : el.textContent) : el.getAttribute(read);
+    const most = Math.min(LONGEST, room);
+    if (v != null && v.length > most) { v = v.slice(0, most); cut = true; }
+    if (v != null) room -= v.length;
+    const one = { v };
+    // Named like a sign-in (a csrf-token's meta tag, a nonce, a hidden field's value): compared, never said.
+    const hidden = tag === 'input' && read.toLowerCase() === 'value' && !/^(?:submit|button|reset)$/i.test(String(el.type));
+    if (hidden || PRIVATE.test([read, ...['name', 'property', 'http-equiv', 'itemprop', 'id'].map(n => el.getAttribute(n) || '')].join(' '))) one.p = true;
+    if (v != null && /^(?:src|href)$/i.test(read)) {
+      // The whole address counts too: a page's base can be as long as it likes.
+      let r = v;
+      try { r = new URL(v, document.baseURI).href; } catch (e) { /* as written */ }
+      if (r !== v) {
+        const left = Math.min(LONGEST, room);
+        if (r.length > left) { r = r.slice(0, left); cut = true; }
+        room -= r.length;
+        one.r = r;
+      }
+    }
+    return one;
+  });
+  return { count: found.length, list, cut };
+}
+// What a run says of a tag it keeps, and an AI may read it: never the code of a script or the text of a
+// tag (what stands beside the part looked for is anybody's), nor what is named like or looks like a sign-in.
+const TAG_PRIVATE = 'pass(?:word|wd|code|phrase)|pwd|secret|token|csrf|xsrf|nonce|api[_-]?key|authori[sz]ation|credential|signature|session|(?:^|[^a-z])(?:sid|sig|auth|key|otp|pin)(?:[^a-z]|$)';
+/** What tagsInPage is asked for a check. */
+export const askTags = (spec, more) => ({ tag: spec.tag, which: spec.which, read: spec.read, private: TAG_PRIVATE, ...more });
+const NOT_SHOWN = 'not shown, it may be a sign-in';
+function sayTag(spec, t, secrets) {
+  if (spec.read === ':text' || spec.read === ':data') return '';
+  let text = collapse(t.v), plain = text;
+  try { plain = decodeURIComponent(text); } catch (e) { /* as it is */ }
+  if (t.p || (/[=:]/.test(plain) && new RegExp(TAG_PRIVATE, 'i').test(plain)) || /[?&#]code=|\beyJ[\w-]{8}|\b(?:Bearer|Basic|Digest)\s+\S/i.test(plain) || (secrets || []).some(s => String(s).length >= 4 && (text.includes(s) || plain.includes(s)))) return NOT_SHOWN;
+  return `“${clipText(text, 200)}”`;
+}
+// A step's patterns together: what was tried is not tried again at the next look, and past this time
+// none is. (One pattern has its own limit: safePattern.js.)
+export const TAG_PATTERN_MS = 2000;
+function triedPattern(pattern, text, clock) {
+  if (clock.tried.has(text)) return clock.tried.get(text);
+  if (clock.ms > TAG_PATTERN_MS) return { ok: false, reason: 'took too long to run' };
+  const from = Date.now(), r = execPattern(pattern, text);
+  clock.ms += Date.now() - from;
+  const kept = r.ok ? { ok: true, match: !!r.match } : r;
+  clock.tried.set(text, kept);
+  return kept;
+}
+export const tagClock = () => ({ ms: 0, tried: new Map() });
+function judgeTags(spec, found, { clock = tagClock(), secrets = [] } = {}) {
+  const { count = 0, list = [], cut = false } = found || {};
+  const never = tagNever(spec), op = never ? TAG_NOT[spec.op] : spec.op, want = collapse(spec.value);
+  const address = isAddress(spec.read);
+  // Structured data is the same however it is spaced.
+  const data = spec.read === ':data', tight = (v) => (data ? String(v).replace(/\s+/g, '') : v);
+  const has = (t) => t.v != null && ((spec.read !== ':text' && !data) || collapse(t.v) !== '');
+  let broken = '', tooLong = false, said = '', settled = false;
+  const alone = !never && op !== 'present' && tagAlone(spec);
+  const fits = (t) => {
+    if (op === 'present') return true;
+    if (!has(t)) return false;
+    if (op === 'exists') { said = sayTag(spec, t, secrets); return true; }
+    for (const raw of address && t.r != null && t.r !== t.v ? [t.v, t.r] : [t.v]) {
+      const text = collapse(raw);
+      if (op === 'matches') {
+        const r = triedPattern(spec.value, text.slice(0, PATTERN_TEXT_MAX), clock);
+        if (!r.ok) { broken = `the pattern “${clipText(spec.value, 60)}” ${r.reason}`; return false; }
+        if (r.match) { said = sayTag(spec, t, secrets); return true; }
+        if (text.length > PATTERN_TEXT_MAX) tooLong = true;
+      } else if (op === 'equals' ? tight(text) === tight(want) : address ? text.includes(want) : tight(text).toLowerCase().includes(tight(want).toLowerCase())) {
+        said = sayTag(spec, t, secrets); return true;
+      }
+    }
+    return false;
+  };
+  let hits = 0;
+  const misses = [];
+  for (const t of list) {
+    if (fits(t)) hits++; else misses.push(t);
+    // A pattern that cannot be run, or one that settled it, is not run on the rest.
+    settled = op === 'matches' && hits > 0 && !alone;
+    if (broken || settled) break;
+  }
+  const actualOf = (words) => (/^“/.test(words) ? words.slice(1, -1) : '');
+  if (broken) return { passed: false, actual: '', note: broken, over: true };
+  if (hits && misses.length && alone) {
+    const wrong = has(misses[0]) ? sayTag(spec, misses[0], secrets) || 'something else' : '';
+    return { passed: false, actual: actualOf(wrong), note: `the page has ${count}, and one of them ${wrong ? `is ${wrong}` : 'has none'}` };
+  }
+  if (hits) {
+    const one = op === 'present' ? (count === 1 ? 'it is there' : `there are ${count}`) : `${count === 1 ? 'it has' : settled ? 'one has' : hits === 1 ? `one of ${count} has` : `${hits} of ${count} have`}${said ? `: ${said}` : ' it'}`;
+    return { passed: !never, actual: actualOf(said), note: one };
+  }
+  if (cut || tooLong) return { passed: false, actual: '', note: 'the page holds too much of it to be sure' };
+  if (never) return { passed: true, actual: '' };
+  if (!count) return { passed: false, actual: '', note: 'the page has no such tag' };
+  const held = list.filter(has).map(t => sayTag(spec, t, secrets));
+  if (!held.length) return { passed: false, actual: '', note: count === 1 ? 'it has none' : `there are ${count}, and none has one` };
+  if (held.length === 1) return { passed: false, actual: actualOf(held[0]), note: `${count === 1 ? 'it' : 'the only one there'} ${held[0] ? `is ${held[0]}` : 'does not have it'}` };
+  return { passed: false, actual: '', note: `none of the ${held.length}${held.length < count ? ' that have one' : ''} fits${held[0] ? `: ${held.slice(0, 3).map(v => (/^“/.test(v) ? `“${clipText(v.slice(1, -1), 80)}”` : `one ${v}`)).join(', ')}${held.length > 3 ? ` and ${held.length - 3} more` : ''}` : ''}` };
+}
+// "a script tag has an address that contains “gtm.js”", "no iframe tag is on the page"; `should`: as
+// an expectation. The step's own sentence (stepWords.js tagSentence) says the same.
+export function tagWords(spec, should = false) {
+  const s = spec || {}, tag = String(s.tag || '').toLowerCase(), which = collapse(s.which), never = tagNever(s), op = never ? TAG_NOT[s.op] : s.op;
+  const single = /^(?:html|head|body|title|base)$/.test(tag) || (tag === 'meta' && !!which) || which.toLowerCase() === 'canonical';
+  const noun = `${tag} tag${which ? ` “${clipText(which, 60)}”` : ''}`;
+  const subject = single ? `the ${noun}` : never ? `no ${noun}` : `${/^(?:[aeio]|h\d)/.test(tag) ? 'an' : 'a'} ${noun}`;
+  const not = never && single;
+  if (op === 'present') return `${subject} ${should ? `should ${not ? 'not ' : ''}be` : not ? 'is not' : 'is'} on the page`;
+  const read = String(s.read || '');
+  const what = read === ':text' ? (/^(?:script|style)$/.test(tag) ? 'code' : 'text') : read === ':data' ? 'structured data' : isAddress(read) ? 'an address' : read.toLowerCase() === 'content' ? 'content' : `an attribute “${clipText(read, 60)}”`;
+  return `${subject} ${should ? `should ${not ? 'not ' : ''}have` : not ? 'does not have' : 'has'} ${what}${op === 'exists' ? '' : ` that ${opWords(op, s.value)}`}`;
+}
 // A pattern made by MARKING the changing part of a text carries `like`: how it reads to a
 // person ("Order #… placed"). Sentences then say that, and never the pattern.
 const readsLike = (s) => s && s.what === 'text' && typeof s.like === 'string' && s.like.trim() !== '';
 export function pageWords(spec) {
   const s = spec || {};
+  if (aboutTag(s)) return tagWords(s);
   if (readsLike(s)) return `a text on the page reads like “${clipText(s.like, 80)}”`;
   if (textThere(s)) return `“${clipText(s.value, 80)}” ${s.op === 'present' ? 'is on the page (shown or hidden)' : 'is not on the page at all'}`;
   if (s.what === 'text') return `a text on the page ${opWords(s.op, s.value)}`;
   return `${s.what === 'title' ? 'page title' : s.part ? `${s.part} of the page address` : 'page address'} ${opWords(s.op, s.value)}`;
 }
 export function pageFailureMessage(spec, judged) {
+  if (aboutTag(spec)) { const w = tagWords(spec, true); return `${w.charAt(0).toUpperCase()}${w.slice(1)} (${judged.note || 'the page could not be read'})`; }
   if (readsLike(spec)) return `A text on the page should read like “${clipText(spec.like, 80)}” (${/^the pattern /.test(judged.note || '') ? judged.note : 'nothing the page shows does'})`;
   if (textThere(spec)) return `“${clipText(spec.value, 200)}” should ${spec.op === 'present' ? 'be on the page, shown or hidden' : 'not be on the page at all'} (${judged.note})`;
   if (spec.what === 'text') return `A text on the page ${opShould(spec.op, spec.value)} (${judged.note || 'nothing the page shows does'})`;

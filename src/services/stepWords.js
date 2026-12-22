@@ -770,8 +770,27 @@ export function exampleWithMarks(example, marks) {
   return out + text.slice(at);
 }
 
-// "page address contains “/orders”", "page title is “Cart”" (`assert-page`).
-export function pageSentence(spec = {}) {
+// A check of a tag in the page's code (`assert-page`, what: 'tag'): "a script tag has an address that
+// contains “gtm.js”", "no iframe tag is on the page". The engines' failure says the same
+// (valueCompare.js tagWords; a test compares the two).
+export function tagSentence(spec = {}) {
+  const s = spec || {}, tag = String(s.tag || '').toLowerCase(), which = String(s.which == null ? '' : s.which).replace(/\s+/g, ' ').trim();
+  const NOT = { absent: 'present', notExists: 'exists', notEquals: 'equals', notContains: 'contains', notMatches: 'matches' };
+  const never = Object.prototype.hasOwnProperty.call(NOT, s.op), op = never ? NOT[s.op] : s.op;
+  const single = /^(?:html|head|body|title|base)$/.test(tag) || (tag === 'meta' && !!which) || which.toLowerCase() === 'canonical';
+  const noun = `${tag} tag${which ? ` “${clip(which, 60)}”` : ''}`;
+  const subject = single ? `the ${noun}` : never ? `no ${noun}` : `${/^(?:[aeio]|h\d)/.test(tag) ? 'an' : 'a'} ${noun}`;
+  const not = never && single;
+  if (op === 'present') return `${subject} ${not ? 'is not' : 'is'} on the page`;
+  const read = String(s.read || '');
+  const what = read === ':text' ? (/^(?:script|style)$/.test(tag) ? 'code' : 'text') : read === ':data' ? 'structured data' : /^(?:src|href)$/i.test(read) ? 'an address' : read.toLowerCase() === 'content' ? 'content' : `an attribute “${clip(read, 60)}”`;
+  return `${subject} ${not ? 'does not have' : 'has'} ${what}${op === 'exists' ? '' : ` that ${compareWords(op, s.value)}`}`;
+}
+// "page address contains “/orders”", "page title is “Cart”" (`assert-page`). With `the`: as it
+// stands after "Check that": "the page title is …", but "a script tag has …".
+export function pageSentence(spec = {}, { the = false } = {}) {
+  if (spec && spec.what === 'tag') return tagSentence(spec);
+  if (the && !(spec && spec.what === 'text')) return `the ${pageSentence(spec)}`;
   if (spec && spec.what === 'text' && typeof spec.like === 'string' && spec.like.trim() !== '') return `a text on the page reads like “${clip(spec.like, 80)}”`;
   if (spec && spec.what === 'text' && (spec.op === 'present' || spec.op === 'absent')) return `“${clip(spec.value, 80)}” ${spec.op === 'present' ? 'is on the page (shown or hidden)' : 'is not on the page at all'}`;
   if (spec && spec.what === 'text') return `a text on the page ${compareWords(spec.op, spec.value)}`;
@@ -976,7 +995,7 @@ export function plainStepWords(a = {}, opts = null) {
   // The same sentence as the test's page: "Check that the page shows the heading …" (the
   // list said "Check the page shows the heading": third look, 2026-12-07).
   if (['assert-element-has', 'assert-page-health', 'assert-looks-same', 'assert-compare', 'download'].includes(type) && checkSaid(a)) return { verb: 'Check that', detail: checkSaid(a), check: true };
-  if (type === 'assert-page' && checkSaid(a)) { let what = ''; try { what = (JSON.parse(a.value || '{}') || {}).what; } catch { what = ''; } return { verb: 'Check that', detail: `${what === 'text' ? '' : 'the '}${checkSaid(a)}`, check: true }; }
+  if (type === 'assert-page' && checkSaid(a)) { let what = ''; try { what = (JSON.parse(a.value || '{}') || {}).what; } catch { what = ''; } return { verb: 'Check that', detail: `${what === 'text' || what === 'tag' ? '' : 'the '}${checkSaid(a)}`, check: true }; }
   if (['assert-text-visible', 'assert-text-not-visible', 'assert-url-contains', 'assert-element-visible', 'assert-element-not-visible'].includes(type)) return { verb: 'Check that', detail: checkSaid(a), check: true };
   return d;
 }

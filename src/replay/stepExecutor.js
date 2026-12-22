@@ -19,7 +19,7 @@ import { onlyIfShown, notShownResult, ONLY_IF_SHOWN_MS } from './onlyIfShown.js'
 import { parseA11ySpec, axeOptions, summarizeAxe, judgeA11y, a11yFailureMessage, a11yWarningMessage, framesPassedBy } from './a11yCheck.js';
 import { ensureAxe, axeContext, EXTENSION_EXCLUDE, EXTENSION_PARTS } from './axeLoader.js';
 import { readElementFacts, parseElementSpec, factOptionsOf, evaluateElementRules, absentCheck, absentResult, elementFailureMessage, ELEMENT_HAS_TIMEOUT_MS, parseRememberSpec, rememberFrom, rememberFailureMessage } from './elementFacts.js';
-import { parsePageSpec, judgePage, textInPage, textThere, pageFailureMessage, compareValue, parseNumber, evalNumberExpression } from './valueCompare.js';
+import { parsePageSpec, judgePage, textInPage, textThere, aboutTag, tagNever, tagsInPage, askTags, tagClock, pageFailureMessage, compareValue, parseNumber, evalNumberExpression } from './valueCompare.js';
 import { parseConditionSpec, conditionHolds, conditionWords, lastRoundWarning, judgeValueCondition, CONDITION_WAIT_MS } from './conditions.js';
 import { readPageHealth, parseHealthSpec, healthReadOptions, needsErrors, needsLoad, evaluateHealthRules, healthFailureMessage, healthWarningMessage, HEALTH_LOAD_WAIT_MS } from './pageHealth.js';
 import { readListItems, parseListSpec, listReadOptions, listPageLimit, sameItems, evaluateListRules, listFailureMessage, listSummary, listIsEach, eachLabel, LIST_TIMEOUT_MS, LIST_PAGE_WAIT_MS, LIST_MAX_ITEMS } from './listCheck.js';
@@ -1377,6 +1377,16 @@ export async function executeStep(action, ctx = {}) {
       // navigations). A pattern for the page's TEXT is answered here, where the text is.
       case 'assert-page': {
         const spec = parsePageSpec(action.value);
+        // A tag in the page's code (the runner's assertPage).
+        if (aboutTag(spec)) {
+          let judged = null;
+          const clock = tagClock();
+          const look = () => { if (!judged?.over) judged = judgePage(spec, { tags: tagsInPage(askTags(spec, { skip: EXTENSION_UI })), clock }); return judged.passed; };
+          const ok = tagNever(spec) ? await waitStableAbsence(() => !look()) : !!await pollUntil(look, ctx?.assertTimeoutMs ?? ASSERT_TIMEOUT_MS);
+          const details = { kind: 'page', what: spec.what, op: spec.op, expected: spec.value ?? null, actual: judged.actual };
+          if (!ok) throw Object.assign(new Error(pageFailureMessage(spec, judged.passed ? { note: 'the page kept changing' } : judged)), { details });
+          return { ok: true, selectorUsed: null, visualComparison: details };
+        }
         // A text that is on the page, or not at all, hidden parts included (the runner's assertPage).
         if (textThere(spec)) {
           const look = () => textInPage({ text: spec.value, skip: EXTENSION_UI });

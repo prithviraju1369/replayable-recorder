@@ -579,6 +579,15 @@ describe('assert-element-has', () => {
     assert.equal((await text('absent', 'Buy')).ok, true);
     assert.equal((await text('present', 'Buy')).ok, false);
   });
+  test('a tag in the page\'s code: every one is looked at, the recorder\'s own frames are not', async () => {
+    document.body.innerHTML = '<script type="text/plain" src="/first.js"></script><script type="text/plain" src="/launch-EN1.js"></script><div data-qa-extension="true"><iframe src="/panel"></iframe></div>';
+    const tag = (spec) => executeStep({ action_type: 'assert-page', value: JSON.stringify({ what: 'tag', ...spec }) }, { assertTimeoutMs: 200 });
+    assert.equal((await tag({ tag: 'script', read: 'src', op: 'contains', value: 'EN1' })).ok, true);
+    assert.match((await tag({ tag: 'script', read: 'src', op: 'notContains', value: 'EN1' })).error, /^No script tag should have an address that contains “EN1” \(one of \d+ has: “\/launch-EN1.js”\)$/);
+    assert.equal((await tag({ tag: 'script', read: 'src', op: 'notContains', value: 'gtm.js' })).ok, true);
+    assert.equal((await tag({ tag: 'iframe', op: 'absent' })).ok, true);
+    assert.equal((await tag({ tag: 'video', op: 'present' })).error, 'A video tag should be on the page (the page has no such tag)');
+  });
   test('fails with the same sentence the runner writes', async () => {
     document.body.innerHTML = '<button id="cta" class="btn">Buy</button>';
     const r = await executeStep(has([{ kind: 'class', name: 'is-active', present: true }]));
