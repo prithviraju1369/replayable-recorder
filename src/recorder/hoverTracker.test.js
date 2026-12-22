@@ -101,7 +101,7 @@ describe('hover rules from stylesheets', () => {
 
   test('a sheet whose rules cannot be read (cross-origin) is skipped', () => {
     const fakeDoc = { styleSheets: [{ get cssRules() { throw new Error('SecurityError'); } }, { cssRules: [{ selectorText: '.a:hover .b', style: { getPropertyValue: (p) => (p === 'visibility' ? 'visible' : '') } }] }] };
-    assert.deepEqual(collectHoverRules(fakeDoc), [{ subject: '.a .b', trigger: '.a', sibling: false }]);
+    assert.deepEqual(collectHoverRules(fakeDoc), [{ subject: '.a .b', trigger: '.a', sibling: false, shows: true }]);
   });
 
   test('findCssHover: the element whose :hover shows the target', () => {
@@ -340,5 +340,28 @@ describe('a pointer the person has not moved does not point at what appears unde
     const item = menu.querySelector('li');
     const hovers = [{ el: trigger, enteredAt: 1000, leftAt: 1400, still: true }, { el: item, enteredAt: 1400, leftAt: null }];
     assert.equal(decideMutationHover({ target: item, hovers, mutations: [{ node: menu, at: 1050 }], now: 1500 }), null);
+  });
+
+  test('before a check: a tooltip that waits a moment is shown by the hover; a list that loaded meanwhile is not', () => {
+    const trigger = el('<button id="t">Info</button>');
+    const tip = el('<div id="tip" style="position:fixed">Free of charge</div>');
+    const list = el('<ul id="l"><li id="row">Result</li></ul>');
+    const tracker = new HoverTracker();
+    tracker.hovers = [{ el: trigger, enteredAt: 1000, leftAt: null }];
+    tracker._noteMutations([{ type: 'childList', addedNodes: [tip] }], 1500);
+    tracker._noteMutations([{ type: 'childList', addedNodes: [list] }], 1700);
+    assert.equal(tracker.hoverShowing(tip, 2000), trigger);
+    assert.equal(tracker.hoverShowing(list.querySelector('#row'), 2000), null);
+    assert.equal(tracker.hoverBeforeClick(list.querySelector('#row'), 2000), trigger, 'a click still takes the doubtful one');
+    tracker.mutations = []; tracker._noteMutations([{ type: 'childList', addedNodes: [list] }], 1020);
+    assert.equal(tracker.hoverShowing(list.querySelector('#row'), 2000), trigger, 'it came with the pointer');
+  });
+
+  test('a click in a menu inside a menu needs both hovers, the outer one first; a mere hover effect adds none', () => {
+    const style = el('<style>.m li:hover > ul { display: block } .box:hover .m { opacity: 0.9 }</style>');
+    const box = el('<div class="box"><div class="m"><li id="n1">Two<ul><li id="n2">Sub<ul><li id="n3">Deep</li></ul></li></ul></li></div></div>');
+    const tracker = new HoverTracker();
+    assert.deepEqual(tracker.hoversBeforeClick(box.querySelector('#n3')).map(e => e.id), ['n1', 'n2']);
+    style.remove();
   });
 });

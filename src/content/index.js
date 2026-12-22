@@ -15,6 +15,8 @@ import FigmaService from '../services/FigmaService.js';
 import { buildDesignCheckAction, buildWindowSizeAction, buildWaitAction, buildSpacingCheckAction, buildPaddingCheckAction, buildNetworkAssertionAction, buildNetworkNotCalledAction, buildElementHasAction, buildAccessibilityAction, buildTextAssertionAction, buildAssertionAction, buildUrlAssertionAction, buildPageAssertionAction, buildRememberAction, buildListAction, buildValuesAction, buildCompareAction, buildPageHealthAction, buildLooksSameAction, buildDialogAction, buildDownloadAction, visualCheckTarget, elementSummary, describeElement as labelForElement, checkLabel, SPACING_OVERLAP_MESSAGE } from '../recorder/ActionBuilder.js';
 import { buildNavigationStep, buildHistorySteps, decideNavigationKind, loadNeedsStep } from '../recorder/navigationStep.js';
 import { makeOwnsKey } from '../recorder/ownKeys.js';
+import { makePageHold } from '../recorder/pageHold.js';
+import { checkForKeys } from '../overlay/components/checkMenu.js';
 import { watchHistoryMoves, watchLeaving, decideLoadedMove } from '../recorder/historyMoves.js';
 import { signedInSign, morePagesSign, SIGNED_IN_LINE } from '../recorder/pageSigns.js';
 import SyncService from '../services/SyncService.js';
@@ -547,6 +549,7 @@ function wireSyncStatus() {
 // it, a download is a step without a note about it; both read plainly in the popup's list
 // and on the test's page.
 function recordStep(action, { undoable = true, element = null } = {}) {
+  hoverBeforeCheck(action);
   actionCount++;
   uiState.actionCount = actionCount;
   noteStepForNetwork(action);
@@ -1310,16 +1313,50 @@ function createRecorder() {
   // check" menu), and one pressed again right after it, is not a step (recorder/ownKeys.js).
   r.ownsKey = makeOwnsKey(() => !!(uiState.activeCheck || uiState.designRound || uiState.isNetworkPanelOpen || uiState.isInspecting || uiState.elementHas || uiState.a11y || uiState.remember || uiState.list || uiState.pageHealth || uiState.looks || uiState.pageCard
     || overlayContainer?.querySelector?.('[role="menu"]')));
-  r.onElementPicked = (el, kind) => (kind === 'thing' ? openThing(el) : kind === 'accessible' ? openA11y(el) : kind === 'remember' ? openRemember(el) : kind === 'list' ? openList(el) : kind === 'looks-same' ? pickedForLooks(el) : openElementHas(el));
+  r.onElementPicked = (el, kind) => { noteCheckedOn(el); return pick(el, kind); };
+  const pick = (el, kind) => (kind === 'thing' ? openThing(el) : kind === 'accessible' ? openA11y(el) : kind === 'remember' ? openRemember(el) : kind === 'list' ? openList(el) : kind === 'looks-same' ? pickedForLooks(el) : openElementHas(el));
   // Alt+click while recording: the same card, without the menu.
-  r.onAltPick = (el) => { if (uiState.activeCheck) return; startCheck('thing'); openThing(el); };
+  r.onAltPick = (el) => { if (uiState.activeCheck) return; startCheck('thing'); noteCheckedOn(el); openThing(el); };
   r.setAssertKind(uiState.assertKind);
   return r;
+}
+
+// ---- What is open on the page stays open while a check is added (recorder/pageHold.js) ----
+const pageHold = makePageHold({ isOwn: (el) => !!el.closest('#qa-capture-overlay, [data-qa-extension]') });
+let checkedOn = null;   // { el, hovers }: the first thing this check was put on, and what shows it
+function noteCheckedOn(el) {
+  if (!checkedOn) checkedOn = { el, hovers: recorder?.hoverShowing(el) || [] };
+  // From here the pointer goes to the card: the page is not told.
+  pageHold.freeze();
+}
+function hoverBeforeCheck(action) {
+  if (!checkedOn || !/^(assert-|remember)/.test(action?.actionType || '')) return;
+  const { el, hovers } = checkedOn;
+  if (checkedOn.done) return;
+  checkedOn.done = true;
+  const on = hovers.length ? hovers : pageHold.shownByHover(el);
+  if (on.length) recorder?.recordHovers(on, action.capturedAt || Date.now());
+}
+// The shortcuts of the "+ Add check" menu (checkMenu.js): the menu is not needed, so the
+// pointer stays on what it holds open. On the window, ahead of the page: the key is ours.
+function onCheckKeys(e) {
+  if (!recorder?.isActive || uiState.isPaused || uiState.saveState === 'saving' || !e.isTrusted) return;
+  const kind = checkForKeys(e);
+  if (!kind) return;
+  // Typing in a card of ours: a check half made is not thrown away for it.
+  if (e.target?.closest?.('#qa-capture-overlay') && e.target.matches('input, textarea, select')) return;
+  e.preventDefault(); e.stopImmediatePropagation();
+  if (e.repeat) return;
+  startCheck(kind);
+  if (kind !== 'thing' && kind !== 'page') return;
+  if (kind === 'page') checkedOn = { el: null, hovers: recorder.hoverNow() };
+  pageHold.freeze();
 }
 
 // Queue an assertion that did not originate from a DOM click (URL / typed text).
 function recordManualAssertion(action, detail) {
   if (!action) return;
+  hoverBeforeCheck(action);
   recorder?.flushPending(); // text typed on the page before this check comes first
   actionCount++;
   uiState.actionCount = actionCount;
@@ -2194,6 +2231,8 @@ function closeCheckLeftBehind(why = 'gone') {
 function finishCheck({ keepPanels = false } = {}) {
   const prev = uiState.activeCheck;
   document.removeEventListener('keydown', onCheckEscape, true);
+  checkedOn = null;
+  pageHold.release();
   if (uiState.isAsserting) setAssertMode(false);
   if (uiState.elementHas) closeElementHas();
   if (uiState.remember) closeRemember();
@@ -3793,6 +3832,8 @@ function mountOverlay() {
   loadOverlayFont(); // Inter for the overlay only; the system stack until (or unless) it loads
 
   mountOverlayUI(overlayContainer, overlayHandlers);
+  pageHold.attach(overlayContainer);   // after the screens' own listeners: they hear a press first
+  window.addEventListener('keydown', onCheckKeys, true);
   updateUI();
   // Where the user last dragged the toolbar (kept across pages and sessions).
   StorageService.get('toolbarPosition').then((pos) => {
@@ -3801,6 +3842,8 @@ function mountOverlay() {
 }
 
 function unmountOverlay() {
+  window.removeEventListener('keydown', onCheckKeys, true);
+  pageHold.detach();
   unmountOverlayUI();
   overlayContainer?.remove();
   overlayContainer = null;

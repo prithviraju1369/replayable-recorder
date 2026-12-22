@@ -380,6 +380,17 @@ class EventRecorder {
   // the user's pause state survives entering and leaving those tools.
   setSuppressed(on) { this.suppressed = !!on; }
 
+  // A check on something that is there only while the pointer rests on H: "Point at H" comes
+  // first, or the run looks for it with nothing open. `before`: the check's time.
+  // [] when none; a menu inside a menu needs one for each level, the outermost first.
+  hoverShowing(el) {
+    const on = [];
+    for (let h = this._hover.hoverShowing(el); h && !on.includes(h) && on.length < 4; h = this._hover.hoverShowing(h)) on.unshift(h);
+    return on;
+  }
+  hoverNow() { const h = this._hover.hoverNow(); return h ? [...this.hoverShowing(h), h] : []; }
+  recordHovers(on, before = Date.now()) { on.filter(h => h.isConnected).forEach((h, i, all) => this._emit(buildHoverAction(h, before - (all.length - i)), h)); }
+
   setAssertMode(enabled, kind) {
     if (enabled) this.flushPending(); // what was typed comes before the check
     this.assertMode = !!enabled;
@@ -633,8 +644,8 @@ class EventRecorder {
     if (type === 'click') {
       const label = typeof target.closest === 'function' ? target.closest('label') : null;
       if (label && label.control && label.control !== raw) this._labelForward = { control: label.control, at: now };
-      const hovered = this._hover.hoverBeforeClick(target, now);
-      if (hovered) hoverStep = () => this._emit(buildHoverAction(hovered, now - 1), hovered);
+      const hovered = this._hover.hoversBeforeClick(target, now);
+      if (hovered.length) hoverStep = () => this.recordHovers(hovered, now);
       const control = isToggle(raw) ? raw : (label && isToggle(label.control) ? label.control : null);
       if (control && !control.disabled && isElementVisible(control)) {
         if (hoverStep) hoverStep();

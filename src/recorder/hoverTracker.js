@@ -86,7 +86,7 @@ export function hoverPlainlyRevealed({ h, node, at, lastClickAt = null, clicked 
 // and nothing that appears meanwhile is put down to it (HoverTracker._noteHover).
 // mutations: [{ node, at }]. `lastClickAt`: when the user last clicked (null: never);
 // `lastClickEl`: what was clicked then. Returns the hovered element H or null.
-export function decideMutationHover({ target, chain = ancestorChain(target), hovers = [], mutations = [], now = Date.now(), minDwell = HOVER_DWELL_MS, lastClickAt = null, lastClickEl = null, clickRevealMs = CLICK_REVEAL_MS }) {
+export function decideMutationHover({ target, chain = ancestorChain(target), hovers = [], mutations = [], now = Date.now(), minDwell = HOVER_DWELL_MS, lastClickAt = null, lastClickEl = null, clickRevealMs = CLICK_REVEAL_MS, accept = null }) {
   if (!target || !hovers.length || !mutations.length) return null;
   const inChain = new Set(chain);
   // Two passes. First only hovers on something APART from what was revealed: the menu's
@@ -108,6 +108,7 @@ export function decideMutationHover({ target, chain = ancestorChain(target), hov
       if (lastClickAt != null && m.at >= lastClickAt && m.at - lastClickAt <= clickRevealMs
         && !hoverPlainlyRevealed({ h, node: m.node, at: m.at, lastClickAt, clicked: lastClickEl })) continue;
       if ((h.leftAt ?? now) - h.enteredAt < minDwell) continue; // the pointer only passed over it
+      if (accept && !accept(h, m)) continue;
       if (h.el.isConnected === false) continue;
       if (apartOnly && (contains(h.el, m.node) || contains(m.node, h.el) || contains(h.el, target))) continue;
       if (!best || m.at >= best.at) best = { el: h.el, at: m.at };
@@ -178,7 +179,7 @@ export function collectHoverRules(doc) {
       const text = rule.selectorText;
       if (!text || !text.includes(':hover') || !rule.style) continue;
       if (!REVEAL_PROPERTIES.some(p => rule.style.getPropertyValue(p) !== '')) continue;
-      for (const sel of splitSelectorList(text)) { const parsed = parseHoverSelector(sel); if (parsed) out.push(parsed); }
+      for (const sel of splitSelectorList(text)) { const parsed = parseHoverSelector(sel); if (parsed) out.push({ ...parsed, shows: ['display', 'visibility'].some(p => rule.style.getPropertyValue(p) !== '') }); }
     }
   };
   for (const sheet of Array.from(doc.styleSheets || [])) {
@@ -341,5 +342,50 @@ export default class HoverTracker {
     const h = decideMutationHover({ target, chain, hovers: this.hovers, mutations: this.mutations, now, lastClickAt: this._lastClickAt, lastClickEl: this._lastClickEl }) || findCssHover(target, this._hoverRules(), chain);
     if (!h || h === target || h.isConnected === false || this.isExtensionElement(h)) return null;
     return h;
+  }
+
+  // Every hover a click needs, the outermost first: in a menu inside a menu the item that
+  // opens the inner one is itself there only while the pointer rests on the outer one. For
+  // the outer ones only what plainly shows something counts, not every hover effect.
+  hoversBeforeClick(target, now = Date.now()) {
+    const on = [];
+    for (let h = this.hoverBeforeClick(target, now); h && !on.includes(h) && on.length < 4;) {
+      on.unshift(h);
+      h = this.hoverShowing(h, now) || findCssHover(h, this._hoverRules().filter(r => r.shows));
+      if (h && this.isExtensionElement(h)) h = null;
+    }
+    return on;
+  }
+
+  // What the pointer rests on, when that is what opened something now on the page (a check of
+  // the whole page made with a menu open by hovering); null otherwise.
+  hoverNow(now = Date.now()) {
+    if (this._observer?.takeRecords) { const pending = this._observer.takeRecords(); if (pending.length) this._noteMutations(pending, now); }
+    for (const { node } of this.mutations.slice(-20).reverse()) {
+      if (node.isConnected === false || !(node.getBoundingClientRect?.().height > 0)) continue;
+      const h = this.hoverShowing(node, now);
+      if (h) return h;
+    }
+    return null;
+  }
+
+  // The element whose hover shows `target`, before a CHECK on it, or null. Stricter than for a
+  // click: a person checks what has just loaded far more often than what a hover opened, and
+  // the pointer always rests somewhere. So it must have come with the pointer, or lie over
+  // the page (a tooltip that waits a moment). What only `:hover` styles show: pageHold.js.
+  hoverShowing(target, now = Date.now()) {
+    if (!target || target.nodeType !== 1 || this.isExtensionElement(target)) return null;
+    if (this._observer?.takeRecords) { const pending = this._observer.takeRecords(); if (pending.length) this._noteMutations(pending, now); }
+    const view = this.doc.defaultView;
+    const over = (node) => {
+      for (let el = target; el && el.nodeType === 1; el = el.parentElement) {
+        try { if (/^(absolute|fixed)$/.test(view.getComputedStyle(el).position)) return true; } catch { return false; }
+        if (el === node) return false;
+      }
+      return false;
+    };
+    const h = decideMutationHover({ target, hovers: this.hovers, mutations: this.mutations, now, lastClickAt: this._lastClickAt, lastClickEl: this._lastClickEl,
+      accept: (hover, m) => m.at - hover.enteredAt <= HOVER_SYNC_MS || over(m.node) });
+    return h && h !== target && h.isConnected !== false && !this.isExtensionElement(h) ? h : null;
   }
 }

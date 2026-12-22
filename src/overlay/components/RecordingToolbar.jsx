@@ -2,7 +2,7 @@ import { Fragment, createContext, useContext, useEffect, useLayoutEffect, useRef
 import { T, alpha, chrome, fontStack, fontFeatures, baseText, chromeBtn, chromeIconBtn, darkSurface, tabular, transition, radius, font } from '../../design/ui.js';
 import Icon from './Icons.jsx';
 import { stepsText } from '../../services/keptSteps.js';
-import { CHECK_MENU, checkMenuFor } from './checkMenu.js';
+import { CHECK_MENU, checkMenuFor, checkKeysText, CHECK_KEYS } from './checkMenu.js';
 
 // The recording toolbar: status, pause, undo, one "Add check" menu, stop.
 // Every tool the extension has is reachable from the menu, described by what it checks
@@ -60,11 +60,14 @@ export default function RecordingToolbar({
     const close = (e) => { if (menuRef.current && !menuRef.current.contains(e.target)) setMenuOpen(false); };
     const esc = (e) => { if (e.key === 'Escape') { setMenuOpen(false); try { onOwnEscape && onOwnEscape(); } catch { /* not wired */ } } };
     document.addEventListener('mousedown', close, true);
+    document.addEventListener('click', close, true);   // a press on another button of the bar comes as a click alone (recorder/pageHold.js)
     document.addEventListener('keydown', esc, true);
-    return () => { document.removeEventListener('mousedown', close, true); document.removeEventListener('keydown', esc, true); };
+    return () => { document.removeEventListener('mousedown', close, true); document.removeEventListener('click', close, true); document.removeEventListener('keydown', esc, true); };
   }, [menuOpen]);
 
   const checking = !!activeCheckKind || isInspecting || isNetworkPanelOpen;
+  // A check started by its keys while the menu was open: the menu has done its work.
+  useEffect(() => { if (checking) setMenuOpen(false); }, [checking, activeCheckKind]);
   const failed = saveState === 'failed';
   const stateColor = failed ? T.status.danger.solid : isPaused ? T.status.warning.solid : T.status.recording;
   const stateLabel = failed ? 'Not saved' : isPaused ? 'Paused' : inserting ? 'Adding steps' : 'Recording';
@@ -163,7 +166,7 @@ export default function RecordingToolbar({
         {menuOpen && (
           <div role="menu" ref={menuBoxRef} data-opens={menuUp ? 'up' : 'down'} onMouseLeave={() => setHinted(null)} style={{
             ...darkSurface({ r: radius.lg }),
-            position: 'absolute', ...(menuUp ? { bottom: '34px' } : { top: '34px' }), right: 0, width: '280px', padding: '5px', zIndex: 1,
+            position: 'absolute', ...(menuUp ? { bottom: '34px' } : { top: '34px' }), right: 0, width: narrow ? '280px' : isMac ? '316px' : '348px', padding: '5px', zIndex: 1,
             display: 'flex', flexDirection: 'column',
             animation: 'qa-pop-in 140ms cubic-bezier(0.2, 0, 0, 1)',
           }}>
@@ -180,7 +183,7 @@ export default function RecordingToolbar({
               return (
                 <Fragment key={item.kind}>
                 {item.divider && <div role="separator" style={{ height: '1px', background: chrome.border, margin: '4px 4px' }} />}
-                <button role="menuitem" aria-disabled={off || undefined} title={item.hint} onClick={() => { if (off) { setHinted(item.kind); return; } setMenuOpen(false); onAddCheck(item.kind); }} style={{
+                <button role="menuitem" aria-keyshortcuts={off ? undefined : `Alt+Shift+${CHECK_KEYS[item.kind]}`} aria-disabled={off || undefined} title={item.hint} onClick={() => { if (off) { setHinted(item.kind); return; } setMenuOpen(false); onAddCheck(item.kind); }} style={{
                   opacity: off ? 0.55 : 1,
                   display: 'flex', alignItems: 'center', gap: '8px', width: '100%', height: '30px', textAlign: 'left', background: active ? chrome.accentSoft : lit ? chrome.hover : 'transparent',
                   border: 'none', borderRadius: radius.md, padding: '0 8px', cursor: off ? 'default' : 'pointer', fontFamily: fontStack, fontFeatureSettings: fontFeatures, transition: transition(),
@@ -191,6 +194,7 @@ export default function RecordingToolbar({
                     color: active ? chrome.accentText : chrome.muted, fontSize: '12px', fontWeight: font.weight.semibold,
                   }}>{glyph.length > 1 ? <Icon name={glyph} size={13} /> : glyph}</span>
                   <span style={{ minWidth: 0, fontSize: font.size.md, fontWeight: font.weight.medium, color: active ? chrome.accentText : chrome.text, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{item.label}</span>
+                  {!off && !narrow && <span data-testid="check-keys" style={{ marginLeft: 'auto', paddingLeft: '8px', flexShrink: 0, fontSize: font.size.xs, color: chrome.muted, whiteSpace: 'nowrap' }}>{checkKeysText(item.kind, isMac)}</span>}
                 </button>
                 </Fragment>
               );
@@ -201,7 +205,7 @@ export default function RecordingToolbar({
                 the click landed on the neighbour: found 2026-12-18). */}
             <div role="separator" style={{ height: '1px', background: chrome.border, margin: '4px 4px', flexShrink: 0, order: menuUp ? -1 : 0 }} />
             <div data-testid="menu-hint" aria-live="polite" style={{ order: menuUp ? -2 : 0, minHeight: '32px', padding: '3px 8px 4px', fontSize: font.size.xs, color: chrome.muted, lineHeight: 1.4 }}>
-              {(items.find(i => i.kind === hinted) || {}).hint || `Or hold ${isMac ? 'Option (⌥)' : 'Alt'} and click anything on the page to check it.`}
+              {(items.find(i => i.kind === hinted) || {}).hint || `To check something in an open menu or tooltip, point at it and press ${checkKeysText('thing', isMac)}. Or hold ${isMac ? 'Option (⌥)' : 'Alt'} and click it.`}
               {/* The greyed Figma entry says why, and this is the way there (review of 2026-12-21:
                   the reason named "the project's settings" and nothing led to them). */}
               {onOpenProjectSettings && (items.find(i => i.kind === hinted) || {}).off && hinted === 'figma' && (

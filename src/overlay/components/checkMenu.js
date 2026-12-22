@@ -13,6 +13,18 @@ export const CHECK_MENU = [
   { kind: 'spacing', label: 'Spacing or padding', hint: 'Click two things: how far apart they are, or the space inside a box' },
 ];
 
+// The key of each entry, held with Alt (Option on a Mac) and Shift. Pressed on the page it
+// starts the check without the menu, so what is open on the page stays open.
+export const CHECK_KEYS = { thing: 'S', page: 'P', network: 'N', figma: 'F', spacing: 'D' };
+export const checkKeysText = (kind, isMac) => (CHECK_KEYS[kind] ? (isMac ? `⌥⇧${CHECK_KEYS[kind]}` : `Alt+Shift+${CHECK_KEYS[kind]}`) : '');
+// The entry these keys ask for, or null. The letter as the keyboard prints it; a Mac types
+// another sign with Option held ("Í" for S): then the place of the key says it.
+export function checkForKeys({ altKey, shiftKey, ctrlKey, metaKey, key = '', code = '' } = {}) {
+  if (!altKey || !shiftKey || ctrlKey || metaKey) return null;
+  const letter = /^[a-z]$/i.test(key) ? key.toUpperCase() : (/^Key([A-Z])$/.exec(code) || [])[1];
+  return Object.keys(CHECK_KEYS).find(kind => CHECK_KEYS[kind] === letter) || null;
+}
+
 export const FIGMA_OFF_HINT = 'Not available yet: this project has no Figma token. Any member can add one in the project’s settings on the dashboard, under “Design checks”.';
 
 // The menu as it is drawn for this project. An entry that cannot be used here (the Figma
