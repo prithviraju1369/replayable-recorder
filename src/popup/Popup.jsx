@@ -61,6 +61,8 @@ function Popup() {
   const [runWhere, setRunWhere] = useState(null);          // where the run just started went: 'computer' | 'cloud' | 'server'
   const [route, setRoute] = useState(undefined);           // where the saved test would run now (GET /api/run-route); undefined = not read yet, null = could not be read
   const [preferBrowser, setPreferBrowser] = useState(false); // the person asked for this browser
+  const [runChoice, setRunChoice] = useState(null);        // { environmentId, row } for a run in this browser (RunChoices)
+  const [asking, setAsking] = useState(null);              // a listed test whose choices are open: { id, options }
   const [replay, setReplay] = useState(null);              // a test replaying in this browser: { index, total }
   const [liveCount, setLiveCount] = useState(null);        // steps saved so far, polled from the SW while recording
   const [paused, setPaused] = useState(false);             // the recording is paused (SW state, shared with the toolbar)
@@ -480,6 +482,18 @@ function Popup() {
     } catch { return null; }
   }
 
+  // The environments and rows of data a run in this browser may use, and the ones suggested
+  // (GET /api/sessions/:id/browser-options). null when it cannot be read: the test's defaults apply.
+  async function readBrowserOptions(sessionId, environmentId = null) {
+    try {
+      const url = await StorageService.getBackendUrl();
+      const token = await StorageService.getBackendApiKey();
+      const res = await fetch(`${url}/api/sessions/${encodeURIComponent(sessionId)}/browser-options${environmentId ? `?environmentId=${encodeURIComponent(environmentId)}` : ''}`, { headers: { Authorization: `Bearer ${token}` } });
+      const data = res.ok ? await res.json() : null;
+      return data?.ok ? data : null;
+    } catch { return null; }
+  }
+
   // Hands a test to the platform, which places it (a computer of the person's, a
   // teammate's, the cloud) and opens its results. → { queued } or { nowhere: true } when
   // the platform says nothing of the organization's can take it.
@@ -512,8 +526,10 @@ function Popup() {
 
   // Replay a test inside this Chrome (the site sees the user's own cookies, extensions and
   // headers). Results land in the dashboard like any other run.
-  async function startBrowserRun(sessionId) {
-    let r = await chrome.runtime.sendMessage({ type: 'START_BROWSER_RUN', sessionId, openResults: true });
+  // `choice`: { environmentId, row } of RunChoices, or null for the test's own defaults.
+  async function startBrowserRun(sessionId, choice = null) {
+    const what = { sessionId, openResults: true, ...(choice ? { environmentId: choice.environmentId, row: choice.row } : {}) };
+    let r = await chrome.runtime.sendMessage({ type: 'START_BROWSER_RUN', ...what });
     if (r && r.needsConfirm) {
       // Asked once for each site, in this browser, for this sign-in: the same box before
       // every run was read once and clicked away ever after (independent review,
@@ -525,7 +541,7 @@ function Popup() {
         if (!ok) return null;
         await StorageService.set(RUN_SITES_KEY, { who: whoOf(await StorageService.getBackendApiKey().catch(() => null)), hosts: [...new Set([...agreed, ...r.hosts])].slice(-200) }).catch(() => {});
       }
-      r = await chrome.runtime.sendMessage({ type: 'START_BROWSER_RUN', sessionId, openResults: true, confirmedHosts: r.hosts });
+      r = await chrome.runtime.sendMessage({ type: 'START_BROWSER_RUN', ...what, confirmedHosts: r.hosts });
     }
     if (!r || r.error) throw new Error(r?.error || 'Could not start');
     setReplay({ index: 0, total: r.total });
@@ -536,13 +552,13 @@ function Popup() {
   // moment of the press, so a computer that came online since counts. This browser takes
   // it only when nothing else can, or when the person asked (`browser`).
   // → { where: 'computer' | 'cloud' | 'server' | 'browser', queued } or null (the person said no).
-  async function startRun(sessionId, { browser = false } = {}) {
+  async function startRun(sessionId, { browser = false, choice = null } = {}) {
     const plan = runPlan(browser ? null : await readRoute(sessionId), { preferBrowser: browser });
     if (plan.where !== 'browser') {
       const started = await startPlatformRun(sessionId);
       if (!started.nowhere) return { where: plan.where, queued: started.queued };
     }
-    return (await startBrowserRun(sessionId)) ? { where: 'browser' } : null;
+    return (await startBrowserRun(sessionId, choice)) ? { where: 'browser' } : null;
   }
 
   // The recording just saved (the done view).
@@ -552,7 +568,7 @@ function Popup() {
     try {
       const state = await StorageService.getSessionState();
       if (!state?.sessionId) throw new Error('There is no test to run yet');
-      const r = await startRun(state.sessionId, { browser: preferBrowser });
+      const r = await startRun(state.sessionId, { browser: preferBrowser, choice: runChoice });
       if (!r) { setRunState(null); return; }
       setRunWhere(r.where);
       setRunState(r.where === 'browser' ? 'browser' : r.queued ? 'queued' : 'started');
@@ -562,11 +578,17 @@ function Popup() {
     }
   }
   // A test of the recent list. A run in this browser shows its progress in the hero.
-  async function runListedTest(test) {
+  async function runListedTest(test, choice = null) {
     setError(''); setNotice('');
     setRunningTest(test.id);
     try {
-      const r = await startRun(test.id);
+      // This browser takes it, and there is something to choose: asked first, as the dashboard does.
+      if (!choice && runPlan(await readRoute(test.id)).where === 'browser') {
+        const options = await readBrowserOptions(test.id);
+        if (options && (options.environments.length || options.rows.length)) { setRunChoice(null); setAsking({ id: test.id, options }); return; }
+      }
+      setAsking(null);
+      const r = await startRun(test.id, { browser: !!choice, choice });
       if (r && r.where !== 'browser') setNotice(`“${test.title || 'Untitled test'}”: ${startedText(r.where, { queued: r.queued })}`);
     } catch (err) {
       setError(err.message);
@@ -998,6 +1020,7 @@ function Popup() {
           {preferBrowser && <button type="button" className="link run-where-link" onClick={() => setPreferBrowser(false)}>Let Replayable choose where it runs</button>}
           {plan.where === 'browser' && (
           <div className="run-options">
+            <RunChoices read={async (env) => readBrowserOptions((await StorageService.getSessionState())?.sessionId, env)} onChoice={setRunChoice} />
             <div className="option-row" title="Slow pauses for a second after each step. Step by step waits for you to press Next step on the bar at the top of the page.">
               <span className="option-label" id="run-speed-label">Speed</span>
               <div className="segmented" role="radiogroup" aria-labelledby="run-speed-label" data-qa-run-speed data-value={runSpeed}>
@@ -1150,7 +1173,7 @@ function Popup() {
                 const row = testRow(t);
                 const title = t.title || 'Untitled test';
                 return (
-                  <li key={t.id} className="test-row">
+                  <li key={t.id} className={`test-row${asking?.id === t.id ? ' is-asking' : ''}`}>
                     <button type="button" className="test-main" onClick={() => openInDashboard(`/sessions/${t.id}`)} title={`Open “${title}” in the dashboard`}>
                       <span className={`status-dot tone-${row.tone}`} aria-hidden="true" />
                       <span className="test-text">
@@ -1162,6 +1185,16 @@ function Popup() {
                       aria-label={`Run “${title}”`} title="Run test: on a computer of yours or in the cloud, and in this browser when neither can take it">
                       {runningTest === t.id ? <span className="spinner" aria-hidden="true" /> : <Glyph name="play" />}
                     </button>
+                    {asking?.id === t.id && (
+                      <div className="test-ask" role="group" aria-label={`Run “${title}” in this browser`} data-qa-run-ask>
+                        <p className="test-ask-head">Runs in this browser</p>
+                        <RunChoices first={asking.options} read={(env) => readBrowserOptions(t.id, env)} onChoice={setRunChoice} />
+                        <div className="test-ask-end">
+                          <button type="button" className="btn btn-secondary" onClick={() => setAsking(null)}>Cancel</button>
+                          <button type="button" className="btn btn-primary" onClick={() => runListedTest(t, runChoice)} disabled={!runChoice || runningTest != null}><Glyph name="play" />Run test</button>
+                        </div>
+                      </div>
+                    )}
                   </li>
                 );
               })}
@@ -1175,6 +1208,54 @@ function Popup() {
         <Glyph name="sparkle" /><span>Create a test with AI</span><span className="sr-only"> (opens in a new tab)</span><span aria-hidden="true">↗</span>
       </button>
     </div>
+  );
+}
+
+// Which environment and which row of data a run in this browser uses: the dashboard's own two questions.
+// Each is shown only when there is something to choose. `read(environmentId | null)` answers the server's
+// options; `onChoice` gets { environmentId, row }, or null while they are being read.
+function RunChoices({ first = null, read, onChoice }) {
+  const [options, setOptions] = useState(first);
+  const [reading, setReading] = useState(false);
+  const say = (o, row) => onChoice(o ? { environmentId: o.environmentId || 'none', row: row || 'none' } : null);
+  const alive = useRef(true);
+  const asked = useRef(0);
+  async function load(environmentId) {
+    const turn = ++asked.current;
+    setReading(true); say(null);
+    const o = await read(environmentId);
+    if (!alive.current || turn !== asked.current) return;
+    setReading(false);
+    if (o) { setOptions(o); say(o, o.row); } else say(options, options?.row);
+  }
+  useEffect(() => {
+    alive.current = true;
+    if (first) say(first, first.row); else load(null);
+    return () => { alive.current = false; };
+  }, []);
+  if (!options) return null;
+  const sets = [...new Set(options.rows.map(r => r.dataset))];
+  return (
+    <>
+      {options.environments.length > 0 && (
+        <label className="option-row">
+          <span className="option-label">Environment</span>
+          <select className="run-select" value={options.environmentId || 'none'} disabled={reading} onChange={e => { setOptions({ ...options, environmentId: e.target.value === 'none' ? null : e.target.value }); load(e.target.value); }} data-qa-run-environment>
+            {options.environments.map(e => <option key={e.id} value={e.id}>{e.name}</option>)}
+            <option value="none">No environment</option>
+          </select>
+        </label>
+      )}
+      {options.rows.length > 0 && (
+        <label className="option-row">
+          <span className="option-label">Data</span>
+          <select className="run-select" value={options.row || 'none'} disabled={reading} onChange={e => { const o = { ...options, row: e.target.value === 'none' ? null : e.target.value }; setOptions(o); say(o, o.row); }} data-qa-run-row>
+            {sets.map(name => <optgroup key={name} label={name || 'Dataset'}>{options.rows.filter(r => r.dataset === name).map(r => <option key={r.id} value={r.id}>{r.identifier}{sets.length > 1 ? ` · ${name}` : ''}</option>)}</optgroup>)}
+            <option value="none">No data: runs as recorded</option>
+          </select>
+        </label>
+      )}
+    </>
   );
 }
 

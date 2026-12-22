@@ -981,12 +981,13 @@ export function createBrowserRunner(deps) {
     return tabs.create({ url: 'about:blank', active: true });
   }
 
-  async function start({ sessionId, environmentId = null, openResults = false, dashboardUrl = null, newWindow = false, allowedHosts = null, speed = 'normal' }) {
+  // `row`: a row of the test's data, 'none' (as recorded), or null: the server decides, as in the cloud.
+  async function start({ sessionId, environmentId = null, row = null, openResults = false, dashboardUrl = null, newWindow = false, allowedHosts = null, speed = 'normal' }) {
     if (current) throw new Error('A test is already running in this browser');
     stopRequested = false; stopWaiters = []; nextWaiter = null; doneTold = false;
     speed = normalizeSpeed(speed);
     if (isRecording && isRecording()) throw new Error('Stop the recording before running a test');
-    const { run, job } = await api(`/api/sessions/${sessionId}/run`, { method: 'POST', body: { execution: 'browser', environmentId: environmentId || undefined, triggeredBy: 'extension', recorder: recorderVersion() || undefined, timezone: browserTimezone() || undefined } });
+    const { run, job } = await api(`/api/sessions/${sessionId}/run`, { method: 'POST', body: { execution: 'browser', environmentId: environmentId || undefined, ...(row === 'none' ? { datasets: [] } : row ? { rows: [row] } : {}), triggeredBy: 'extension', recorder: recorderVersion() || undefined, timezone: browserTimezone() || undefined } });
     if (!job?.actions?.length) throw new Error('The backend returned no steps to run');
     // What was shown to the user came from the recorded steps; the job has variables filled
     // in (a {{BASE_URL}} may point somewhere else). It must not add a site.

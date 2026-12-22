@@ -20,7 +20,7 @@ import { dashboardOrigins } from './dashboardOrigin.js';
 
 // Exact origins only (scheme + host + port): a host that merely contains the name is refused.
 export const SITE_ORIGINS = [...dashboardOrigins(DEFAULT_DASHBOARD)];
-export const DASHBOARD_FEATURES = ['replay-speed', 'connect', 'record-into'];
+export const DASHBOARD_FEATURES = ['replay-speed', 'connect', 'record-into', 'run-data'];
 
 const LOCALHOST = /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/;
 export function isSiteOrigin(origin, { dev = IS_DEV_BUILD || !BACKEND_LOCKED, site = SITE_ORIGINS } = {}) {

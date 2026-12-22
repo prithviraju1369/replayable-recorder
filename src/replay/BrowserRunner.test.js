@@ -89,6 +89,10 @@ test('start: the run request says which time zone this browser is in, so that th
   await c.runner.start({ sessionId: 's1' }); await c.done;
   assert.deepEqual(bodies.map(x => x.timezone), ['Asia/Kolkata', undefined, Intl.DateTimeFormat().resolvedOptions().timeZone]);
   assert.ok(bodies.every(x => x.execution === 'browser'));
+  // The row of data chosen goes along; 'none' is said as such; nothing chosen leaves it to the server.
+  assert.ok(bodies.every(x => !('rows' in x) && !('datasets' in x)));
+  for (const row of ['row-1', 'none']) { const d = make({}); await d.runner.start({ sessionId: 's1', environmentId: 'e1', row }); await d.done; }
+  assert.deepEqual(bodies.slice(3).map(x => [x.environmentId, x.rows, x.datasets]), [['e1', ['row-1'], undefined], ['e1', undefined, []]]);
 });
 
 test('start: opens the replay page in a new window when asked, a tab otherwise', async () => {

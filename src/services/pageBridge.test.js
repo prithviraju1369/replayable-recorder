@@ -76,7 +76,7 @@ function ctx(over = {}) {
 describe('PING', () => {
   test('the dashboard gets version, features with connect, and signedIn', async () => {
     const { c } = ctx({ isDashboard: async () => true, signedIn: async () => true });
-    assert.deepEqual(await bridgeReply({ type: 'QA_EXTENSION_PING' }, c), { type: 'QA_EXTENSION_PONG', version: '1.0.9', features: ['replay-speed', 'connect', 'record-into'], signedIn: true });
+    assert.deepEqual(await bridgeReply({ type: 'QA_EXTENSION_PING' }, c), { type: 'QA_EXTENSION_PONG', version: '1.0.9', features: ['replay-speed', 'connect', 'record-into', 'run-data'], signedIn: true });
     const { c: out } = ctx({ isDashboard: async () => true, signedIn: async () => { throw new Error('storage'); } });
     assert.equal((await bridgeReply({ type: 'QA_EXTENSION_PING' }, out)).signedIn, false);
   });
@@ -159,7 +159,7 @@ describe('round trip on a page', () => {
     send({ type: 'QA_EXTENSION_PING' });
     send({ type: 'QA_CONNECT_START', requestId: 'abc' });
     await settle();
-    assert.deepEqual(replies.find(r => r.type === 'QA_EXTENSION_PONG'), { type: 'QA_EXTENSION_PONG', version: '1.0.9', features: ['replay-speed', 'connect', 'record-into'], signedIn: false });
+    assert.deepEqual(replies.find(r => r.type === 'QA_EXTENSION_PONG'), { type: 'QA_EXTENSION_PONG', version: '1.0.9', features: ['replay-speed', 'connect', 'record-into', 'run-data'], signedIn: false });
     assert.deepEqual(replies.find(r => r.type === 'QA_CONNECT_RESULT'), { type: 'QA_CONNECT_RESULT', requestId: 'abc', code: 'ABCD-1234' });
   });
 

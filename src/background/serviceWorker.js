@@ -7,7 +7,7 @@ import { endedText, savedText, endedNoteFor, hostOfUrl } from '../services/saveM
 import { createBrowserRunner } from '../replay/BrowserRunner.js';
 import { derivedDashboardUrl, isDashboardOrigin } from '../services/dashboardOrigin.js';
 import { signedInFor } from '../services/pageBridge.js';
-import { runHosts } from '../replay/runHosts.js';
+import { browserRunHosts } from '../replay/runSites.js';
 import { normalizeSpeed } from '../replay/replaySpeed.js';
 import { resolveBackend } from '../config.js';
 import { recordablePage, ownOrigins, UNRECORDABLE_MESSAGE } from '../services/recordablePage.js';
@@ -1069,19 +1069,17 @@ Object.assign(messageHandlers, {
   // { needsConfirm, hosts } and nothing runs.
   // `speed` (normal | slow | step, replay/replaySpeed.js): what the dashboard's run dialog
   // chose; without it the popup's stored "Speed" setting (`browserRunSpeed`) applies.
-  async START_BROWSER_RUN({ sessionId, environmentId = null, openResults = false, confirmedHosts = null, speed = null }) {
+  // `environmentId` and `row`: what the person chose in the run window or the popup ('none' = without).
+  async START_BROWSER_RUN({ sessionId, environmentId = null, row = null, openResults = false, confirmedHosts = null, speed = null }) {
     await rehydrated;
     if (!sessionId) throw new Error('sessionId is required');
     const { backendUrl, backendApiKey, browserRunNewWindow, browserRunSpeed } = await chrome.storage.local.get(['backendUrl', 'backendApiKey', 'browserRunNewWindow', 'browserRunSpeed']);
     const base = resolveBackend(backendUrl);
-    const res = await fetch(`${base}/api/sessions/${encodeURIComponent(sessionId)}`, { headers: { Authorization: `Bearer ${backendApiKey}` }, cache: 'no-store' });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(data.error || `Could not load the test (${res.status})`);
-    const hosts = runHosts(data.actions || data.session?.actions || []);
+    const hosts = await browserRunHosts({ base, key: backendApiKey, sessionId, environmentId, row });
     const agreed = new Set(Array.isArray(confirmedHosts) ? confirmedHosts.map(String) : []);
     if (hosts.some(h => !agreed.has(h))) return { needsConfirm: true, hosts };
     await endCopyElement();
-    const started = await browserRunner.start({ sessionId, environmentId, openResults, dashboardUrl: await resolveDashboardUrl(backendUrl), newWindow: !!browserRunNewWindow, allowedHosts: hosts, speed: normalizeSpeed(speed ?? browserRunSpeed) });
+    const started = await browserRunner.start({ sessionId, environmentId, row, openResults, dashboardUrl: await resolveDashboardUrl(backendUrl), newWindow: !!browserRunNewWindow, allowedHosts: hosts, speed: normalizeSpeed(speed ?? browserRunSpeed) });
     syncCaptureListeners();
     return started;
   },

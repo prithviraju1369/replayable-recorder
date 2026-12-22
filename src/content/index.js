@@ -4196,19 +4196,21 @@ if (IS_TOP_FRAME) {
     }
     if (ev.data.type === 'QA_RUN_IN_BROWSER') {
       const { requestId, sessionId, environmentId } = ev.data;
+      // A row of the test's data, 'none' (run it as recorded), or nothing (the server's own choice).
+      const row = typeof ev.data.row === 'string' ? ev.data.row.slice(0, 64) : null;
       // The dashboard's choice of replay speed; anything else leaves the popup's setting in force.
       const speed = ['normal', 'slow', 'step'].includes(ev.data.speed) ? ev.data.speed : null;
       const reply = (payload) => window.postMessage({ type: 'QA_RUN_IN_BROWSER_RESULT', requestId, ...payload }, '*');
       if (!extensionAlive()) { reply({ error: ORPHANED_MESSAGE }); return; }
       if (!(await bridgeAllowed())) { reply({ error: 'The extension does not accept run requests from this page (not the dashboard origin it is signed in to).' }); return; }
       try {
-        let r = await chrome.runtime.sendMessage({ type: 'START_BROWSER_RUN', sessionId, environmentId: environmentId || null, speed });
+        let r = await chrome.runtime.sendMessage({ type: 'START_BROWSER_RUN', sessionId, environmentId: environmentId || null, row, speed });
         if (r && r.needsConfirm) {
           // The extension's own question (this script's `confirm`, which the page cannot
           // replace): the run acts in this browser, signed in as the user, on these sites.
           const ok = window.confirm(`Replayable Recorder\n\nRun this test in this browser?\n\nIt will open and act on:\n${r.hosts.map(h => '  • ' + h).join('\n')}\n\nThe test clicks and types as you, signed in as you on those sites, and sends screenshots of each step to Replayable. Continue only if you trust this test.`);
           if (!ok) { reply({ error: 'Run cancelled: you did not allow this test to run in this browser.' }); return; }
-          r = await chrome.runtime.sendMessage({ type: 'START_BROWSER_RUN', sessionId, environmentId: environmentId || null, confirmedHosts: r.hosts, speed });
+          r = await chrome.runtime.sendMessage({ type: 'START_BROWSER_RUN', sessionId, environmentId: environmentId || null, row, confirmedHosts: r.hosts, speed });
         }
         if (!r || r.error) throw new Error(r?.error || 'The extension did not respond');
         reply({ runId: r.runId, total: r.total });
