@@ -916,7 +916,7 @@ export function createBrowserRunner(deps) {
   async function browserStep(action, tabId) {
     let spec = {};
     try { spec = JSON.parse(action.value || '{}') || {}; } catch { /* said below */ }
-    if (spec.do !== 'windowSize') throw new Error('This step changes the browser itself (cookies, storage, the clock, the location or a new tab), which a run in your own browser does not do. Run the test on a computer or in the cloud');
+    if (spec.do !== 'windowSize') throw new Error('This step changes the browser itself (cookies, storage, the clock, the location, a new tab, or closing it and opening it again), which a run in your own browser does not do. Run the test on a computer or in the cloud');
     const want = { width: Math.round(Number(spec.width)), height: Math.round(Number(spec.height)) };
     if (!(want.width >= 100 && want.width <= 5000 && want.height >= 100 && want.height <= 5000)) throw new Error('The width and the height are numbers from 100 to 5000');
     const details = (got) => ({ kind: 'browser', do: 'windowSize', wanted: want, ...(got ? { got } : {}) });

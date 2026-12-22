@@ -529,6 +529,7 @@ export function browserStepWords(s = {}, opts = null) {
     case 'clockForward': return { verb: 'Let the page’s clock run', detail: `${Math.round(Number(s.ms) / 100) / 10} s` };
     case 'location': return { verb: 'Say the browser is at', detail: `${s.latitude}, ${s.longitude}` };
     case 'newTab': return { verb: 'Open a new tab', detail: s.url ? pathOf(s.url) : null };
+    case 'reopen': return { verb: 'Close the browser and open it again', detail: s.url ? `at ${pathOf(s.url)}` : null };
     default: return { verb: 'Set something in the browser', detail: null };
   }
 }
