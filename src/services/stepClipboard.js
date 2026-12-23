@@ -62,6 +62,9 @@ export function clipboardStep(a = {}, { inLayer } = {}) {
   if (Array.isArray(frameChain) && frameChain.length) step.frameChain = frameChain;
   const clickPoint = camel ? a.clickPoint : a.click_point;
   if (isObj(clickPoint)) step.clickPoint = clickPoint;
+  // Of what kind its element is, for a page that shows other data.
+  const byKind = camel ? a.byKind : a.by_kind;
+  if (isObj(byKind)) step.byKind = byKind;
   // A fill entered with the keyboard (replayed key by key). The same key in both shapes.
   if (step.actionType === 'fill' && a.typed === true) step.typed = true;
   // Only the keys above: everything else an action can hold (DROPPED_KEYS) ties it to one

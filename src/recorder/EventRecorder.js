@@ -647,11 +647,15 @@ class EventRecorder {
       if (raw.tagName === 'OPTION' && raw.closest('select')) return;
       if (isToggle(raw) && !isElementVisible(raw)) return;
     }
+    const target = resolveClickTarget(raw);
+    // The page pressed a button of its own that is not on show (a chat page keeps a second send
+    // button for later and presses it at Enter): what the person did, the Enter or the click
+    // before it, is the step. As a step the hidden button could never be clicked in a run.
+    if (type === 'click' && (this._pendingEnter || event.isTrusted === false) && !isElementVisible(raw) && !isElementVisible(target)) return;
     // A click that arrives while an Enter keydown is being dispatched is that Enter's
     // doing (the focused button, or the form's default button): the click is the step.
     if (this._pendingEnter) this._pendingEnter.handled = true;
 
-    const target = resolveClickTarget(raw);
     const synthetic = { type, target };
     if (this._isDuplicate(synthetic)) return;
     let at = this._clickTime(event, now);
@@ -712,6 +716,8 @@ class EventRecorder {
     const btn = event.submitter || event.target.querySelector('[type="submit"]');
     // No button to click: an Enter that submitted the form is recorded as the key press.
     if (!btn) return;
+    // The same for a button that is not on show: it could not be clicked in a run.
+    if (!isElementVisible(btn)) return;
     if (this._pendingEnter) this._pendingEnter.handled = true;
     this.flushPendingFill();
     const syntheticEvent = { type: 'click', target: btn };

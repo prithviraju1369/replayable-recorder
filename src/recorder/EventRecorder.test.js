@@ -483,6 +483,41 @@ describe('key presses', () => {
     assert.equal(recorded[0].action.value, 'hello there');
   });
 
+  // A chat page (a real recording, 2026-12-23): Enter in the box on show makes the page press its OTHER
+  // send button, one that is not on show. That click is the page's; the step is the person's Enter.
+  test('Enter makes the page press a hidden button: the Enter is the step, not the hidden button', async () => {
+    const chat = add('<div><textarea id="start"></textarea><div hidden><button id="later" aria-label="Send message">Send</button></div></div>');
+    const box = chat.querySelector('textarea');
+    box.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); chat.querySelector('#later').click(); } });
+    typeInto(box, 'family friendly hotels');
+    key(box, 'Enter');
+    await tick();
+    assert.deepEqual(types(), ['fill', 'press']);
+    assert.equal(recorded[1].action.value, 'Enter');
+    assert.ok(recorded[1].action.locatorValues.includes('#start'));
+  });
+
+  test('a form whose send button is not on show: Enter is the step', async () => {
+    const form = add('<form><input type="text" id="find"><button type="submit" hidden id="go2">Go</button></form>');
+    form.addEventListener('submit', (e) => e.preventDefault());
+    const input = form.querySelector('input');
+    typeInto(input, 'lamp');
+    key(input, 'Enter');
+    form.querySelector('#go2').click();
+    form.dispatchEvent(new W.Event('submit', { bubbles: true, cancelable: true }));
+    await tick();
+    assert.deepEqual(types(), ['fill', 'press']);
+  });
+
+  test('a click on something on show makes the page press a hidden button: one step, the click made', async () => {
+    const wrap = add('<div><button id="shown">Send</button><button id="unseen" hidden>Send</button></div>');
+    wrap.querySelector('#shown').addEventListener('click', () => wrap.querySelector('#unseen').click());
+    wrap.querySelector('#shown').click();
+    await tick();
+    assert.deepEqual(types(), ['click']);
+    assert.ok(recorded[0].action.locatorValues.includes('#shown'));
+  });
+
   test('Enter that only adds a line in a textarea is typing, not a press', async () => {
     const box = add('<textarea id="notes"></textarea>');
     typeInto(box, 'line one');

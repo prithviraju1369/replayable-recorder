@@ -1,3 +1,4 @@
+import { searchSelectors } from './search.js';
 import { generateTestAttributeSelector } from './strategies/testAttributes.js';
 import { generateAnchoredXpath } from './strategies/anchoredXpath.js';
 import { generateShadowChain } from './strategies/shadowChain.js';
@@ -57,7 +58,24 @@ function diversify(selectors) {
   return out;
 }
 
+// The search (search.js) first. What it cannot say (a thing nothing names, on a page where
+// nothing else is named either) is filled up with the path a recipe finds; the path from the top
+// of the page is always the last. Inside a web component only the recipes know the way.
+const FEW = 4;
+const isPlace = (s) => /^\(/.test(s);
 export function generateSelectors(element, maxCount = 7) {
+  const inside = typeof element.getRootNode === 'function' && element.getRootNode() !== element.ownerDocument;
+  const found = inside ? [] : searchSelectors(element, maxCount - 1);
+  if (!found.length) return recipeSelectors(element, maxCount);
+  const out = found.filter(s => !isPlace(s)), places = found.filter(isPlace);
+  if (found.length < FEW) for (const s of [generateFinderSelector(element), buildScopedSelector(element)]) {
+    if (s && out.length + places.length < FEW + 1 && !out.includes(s) && resolvesTo(s, element)) out.push(s);
+  }
+  const path = generateAbsoluteXpath(element), last = path && resolvesTo(path, element) ? [path] : [];
+  return [...out, ...places].slice(0, maxCount - last.length).concat(last);
+}
+
+export function recipeSelectors(element, maxCount = 7) {
   const unique = [];      // resolve to exactly this element
   const scoped = [];      // ancestor-scoped rewrite of an ambiguous candidate
   const positional = [];  // (xpath)[n] rewrite of an ambiguous candidate

@@ -19,6 +19,8 @@ import { onlyIfShown, notShownResult, ONLY_IF_SHOWN_MS } from './onlyIfShown.js'
 import { parseA11ySpec, axeOptions, summarizeAxe, judgeA11y, a11yFailureMessage, a11yWarningMessage, framesPassedBy } from './a11yCheck.js';
 import { ensureAxe, axeContext, EXTENSION_EXCLUDE, EXTENSION_PARTS } from './axeLoader.js';
 import { wordsOf, wordsMissing, onlyItsPlace } from './wordsFit.js';
+import { findKindInPage } from './kindInPage.js';
+import { kindFor, isNamed, kindTimeout, kindSettles, kindMissing, FINAL } from './kindUse.js';
 import { readElementFacts, parseElementSpec, factOptionsOf, evaluateElementRules, absentCheck, absentResult, elementFailureMessage, ELEMENT_HAS_TIMEOUT_MS, parseRememberSpec, rememberFrom, rememberFailureMessage } from './elementFacts.js';
 import { parsePageSpec, judgePage, textInPage, textThere, aboutTag, tagNever, tagsInPage, askTags, tagClock, pageFailureMessage, compareValue, parseNumber, evalNumberExpression } from './valueCompare.js';
 import { parseConditionSpec, conditionHolds, conditionWords, lastRoundWarning, judgeValueCondition, CONDITION_WAIT_MS } from './conditions.js';
@@ -111,9 +113,50 @@ export function buildLocatorLog(locators, usedIndex, outcomes, startedAt) {
 // weak winner is re-evaluated for HEAL_GRACE_MS (bounded by the step timeout) and used
 // only if it is still the best answer when the grace ends. `log.healGrace` records the wait.
 // options.state 'attached': a match counts without being visible (hidden file input).
+// A step on something whose words are data: the one that was named, or, when the page shows others
+// this time, the one of the same kind (kindUse.js). Mirrors the runner's findNamedOrKind.
+let otherData = false;   // a step of this run found other data than was recorded (on this page)
+let inVain = false;      // the last step waited for data that never came
+async function findNamedOrKind(action, locators, use, timeoutMs, options) {
+  const startedAt = Date.now(), deadline = startedAt + timeoutMs, settles = kindSettles(deadline, use, otherData);
+  const attached = options.state === 'attached', words = use.strict ? options.words || null : null;
+  let outcomes = [];
+  for (;;) {
+    let matches = locators.map((selector) => {
+      if (!use.named.includes(selector)) return null;
+      let all; try { all = queryAllStrict(selector).filter(el => !el.closest || !el.closest(EXTENSION_UI)); } catch { return null; }
+      return { all, visible: attached ? all.filter(el => el instanceof Element) : all.filter(isVisible) };
+    });
+    if (words) matches = keepFitting(matches, words).matches;
+    const choice = chooseByConsensus(matches), took = choice ? choice.outcomes : matches.map(m => !m ? 'skipped' : m.all.length ? 'hidden' : 'not-found');
+    outcomes = took.map((outcome, i) => (matches[i] ? { outcome, matches: matches[i].all.length } : { outcome: 'skipped' }));
+    if (choice && isNamed(use, locators.filter((s, i) => took[i] === 'used' || took[i] === 'agree'))) {
+      const log = buildLocatorLog(locators, choice.selectorIndex, outcomes, startedAt);
+      log.consensus = { votes: choice.votes, dissent: choice.dissent };
+      return { el: choice.element, selectorUsed: log.used, locatorLog: log };
+    }
+    const found = use.only && !use.must ? null : findKindInPage({ kind: use.kind, strict: use.strict, final: use.acts ? FINAL : '', must: use.must || null }), now = Date.now();
+    if (settles(found, now)) {
+      const log = buildLocatorLog(locators, -1, outcomes, startedAt);
+      log.used = use.kind.selectors[found.index];
+      if (use.must) return { el: found.el, selectorUsed: log.used, locatorLog: log };
+      otherData = true;
+      log.byKind = { recorded: use.kind.name || null, found: found.name || null };
+      return { el: found.el, selectorUsed: log.used, locatorLog: log };
+    }
+    if (now >= deadline) break;
+    await sleep(POLL_MS);
+  }
+  inVain = true;
+  throw Object.assign(new Error(kindMissing(timeoutMs, use)), { locatorLog: buildLocatorLog(locators, -1, outcomes, startedAt) });
+}
+
 export async function findElement(action, timeoutMs = STEP_TIMEOUT_MS, options = {}) {
   const locators = locatorsOf(action);
   if (locators.length === 0) throw new Error('This step does not say what to look for on the page. Record the step again.');
+  const use = kindFor(action, locators);
+  const waited = inVain; inVain = false;
+  if (use) return findNamedOrKind(action, locators, use, kindTimeout(timeoutMs, use, waited), options);
   const attached = options.state === 'attached';
   const words = options.words || null;   // what a check's element must read (wordsFit.js wordsOf)
   let closest = null;

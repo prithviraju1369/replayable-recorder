@@ -98,7 +98,9 @@ describe('anchored multi-landmark selectors', () => {
     setupDOM(`<html><body><form id="checkout"><div><input type="email" name="email"></div><div><input type="password" name="pw"></div></form></body></html>`);
     const input = document.querySelector('input[name=email]');
     const chain = generateSelectors(input);
-    assert.ok(chain.some(s => s === "//form[@id='checkout']//input[@name='email']"), chain.join('\n'));
+    // Never more than it takes: the name alone finds it, and the form is said only with what is not enough alone.
+    assert.equal(chain[0], '[name="email"]');
+    assert.ok(chain.some(s => s.startsWith("//form[@id='checkout']")), chain.join('\n'));
     assert.ok(resolvesOnlyTo(chain, input));
   });
 });

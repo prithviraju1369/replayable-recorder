@@ -21,6 +21,8 @@ export function looksGenerated(value) {
   // React useId: ":r0:", ":rd:", ":r1a:" and anything built from one (":rd:-password",
   // "radix-:r3:", "headlessui-listbox-button-:r2:"). Letters only, so no digit test catches it.
   if (/(^|[^a-z0-9]):r[0-9a-z]*:/i.test(v)) return true;
+  // React 19 writes the same counters as _R_7id9l7aqll6_, _r_1a_ and «r1».
+  if (/(^|[^a-z0-9])_r_[0-9a-z]+_/i.test(v) || /\u00ab[a-z0-9]+\u00bb/i.test(v)) return true;
   // Angular Material / CDK instance counters, Emotion and styled-components class hashes.
   if (/^(mat|cdk|mdc|mat-mdc)-[a-z-]*\d+$/i.test(v)) return true;
   if (/^css-[a-z0-9]{4,}$/.test(v) || /^sc-[A-Za-z]{5,}$/.test(v)) return true;
@@ -120,6 +122,11 @@ function attributePredicate(el) {
 }
 
 // A heading or caption directly inside the ancestor names the region.
+export function headingText(el) {
+  const heading = Array.from(el.children).find(c => /^(H[1-6]|CAPTION|LEGEND|SUMMARY)$/.test(c.tagName));
+  const text = heading ? normText(heading) : '';
+  return text && text.length <= HEADING_TEXT_MAX ? { tag: tagOf(heading), text, el: heading } : null;
+}
 function headingPredicate(el) {
   // Direct children only: a heading deeper down names a nested region, not this one.
   const heading = Array.from(el.children).find(c => /^(H[1-6]|CAPTION|LEGEND|SUMMARY)$/.test(c.tagName));
@@ -142,24 +149,28 @@ function closestSafe(el, selector) { try { return el.closest(selector); } catch 
 // a live/status region. Naming text (headings, labels, captions) is preferred over plain
 // text, which is often the output of an earlier action ("Size: M", "Saved").
 function rowPredicate(el, target = null) {
-  if (!ROW_TAGS.has(tagOf(el))) return null;
+  const best = rowTexts(el, target)[0];
+  if (!best) return null;
+  const text = best.text;
+  return { predicate: `.//*[normalize-space(.)=${xpathLiteral(text)}] or normalize-space(.)=${xpathLiteral(text)}`, kind: 'row-text', score: best.naming ? 70 : 55, rowText: text };
+}
+// All of them, best first: [{ text, naming }].
+export function rowTexts(el, target = null) {
+  if (!ROW_TAGS.has(tagOf(el))) return [];
   const parent = el.parentElement;
-  if (!parent) return null;
+  if (!parent) return [];
   const siblings = Array.from(parent.children).filter(c => c !== el && c.tagName === el.tagName);
-  if (siblings.length === 0) return null;
+  if (siblings.length === 0) return [];
   const siblingTexts = siblings.map(normText);
   const usable = (c) => !(target && (c === target || target.contains(c) || c.contains(target))) && !closestSafe(c, VOLATILE_TEXT);
   const leaves = Array.from(el.querySelectorAll('*')).filter(c => c.children.length === 0 && usable(c));
   const candidates = leaves.map(c => ({ text: normText(c), naming: !!closestSafe(c, NAMING_TEXT) })).filter(c => c.text && c.text.length <= ROW_TEXT_MAX);
   const unique = candidates.filter(c => !siblingTexts.some(st => st.includes(c.text)));
-  if (unique.length === 0) return null;
   // Prices, counts and dates change between runs; a name does not. Prefer naming text,
   // then text with letters, then the shortest.
   const wordy = (t) => /[A-Za-z]{2,}/.test(t) && !/^[\W\d.,%$€£-]+$/.test(t);
-  const best = [...unique].sort((a, b) => (wordy(b.text) - wordy(a.text)) || (b.naming - a.naming) || (a.text.length - b.text.length))[0];
-  if (!wordy(best.text)) return null;
-  const text = best.text;
-  return { predicate: `.//*[normalize-space(.)=${xpathLiteral(text)}] or normalize-space(.)=${xpathLiteral(text)}`, kind: 'row-text', score: best.naming ? 70 : 55, rowText: text };
+  const seen = new Set();
+  return unique.filter(c => wordy(c.text) && !seen.has(c.text) && seen.add(c.text)).sort((a, b) => (b.naming - a.naming) || (a.text.length - b.text.length));
 }
 
 // Landmarks from the nearest ancestor outwards: { element, step, kind, score, depth }.

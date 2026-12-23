@@ -1,5 +1,6 @@
 import { xpathLiteral, xpathTag } from './strategies/xpathUtils.js';
 import { queryDeep, isChain } from './shadowQuery.js';
+import { looksGenerated } from './landmarks.js';
 import { currentPass } from './selectorPass.js';
 
 function isXPath(selector) {
@@ -47,6 +48,11 @@ export function countMatches(selector) {
   }
 }
 
+// The elements an XPath finds, in the page's order.
+export function matchesOf(xpath) {
+  try { const r = snapshotOf(xpath), out = []; for (let i = 0; i < r.snapshotLength; i++) out.push(r.snapshotItem(i)); return out; } catch { return []; }
+}
+
 // True when `selector` matches exactly one node and that node is `element`.
 export function resolvesTo(selector, element) {
   try {
@@ -84,7 +90,7 @@ function tryAttributeScope(ancestor) {
   const tag = xpathTag(ancestor);
   for (const attr of STABLE_ATTRS) {
     const val = attr === 'id' ? ancestor.id : ancestor.getAttribute(attr);
-    if (!val) continue;
+    if (!val || looksGenerated(val)) continue;
     const xpath = `//${tag}[@${attr}=${xpathLiteral(val)}]`;
     if (countMatches(xpath) === 1) return xpath;
   }

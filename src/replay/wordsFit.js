@@ -45,8 +45,11 @@ export function wordsInSelector(selector) {
 
 // How much a selector says about WHICH element it finds: 'name' (its words, a test id, a
 // label…), 'look' (a class, a tag, a role) or 'place' (a position in the page).
+const NEAREST = /\/ancestor::\*\[position\(\)<=\d+\]\[.*\]\[1\]\/\//;
 export function selectorSays(selector) {
-  const s = String(selector || '').trim();
+  // "The button nearest to “Oak desk”" (…/ancestor::*[position()<=4][.//button][1]//button): the
+  // [1] is how near, not a place in the page.
+  const s = String(selector || '').trim().replace(NEAREST, '//');
   if (/^\(?\/html\b/.test(s) || /\[\d+\]/.test(s.replace(/'[^']*'|"[^"]*"/g, '')) || /:(?:nth|first|last|only)-/.test(s)) return 'place';
   const own = isXPath(s) ? lastStep(s).own : s.split(CHAIN).pop().trim().split(/\s*[>+~]\s*|\s+(?![^[]*\])/).pop();
   if (wordsInSelector(s) != null || /normalize-space\(/.test(own)) return 'name';
@@ -75,7 +78,9 @@ function relax(selector, fixed) {
     const wanted = fixed.map(collapse).filter(Boolean).map(literal);
     if (!wanted.length || wanted.includes(null)) return null;
     const { before, own } = lastStep(s);
-    return before + own.replace(OWN_WORDS, () => wanted.map(w => `[contains(normalize-space(.), ${w})]`).join(''));
+    const said = own.match(OWN_WORDS)[0], loose = wanted.map(w => `[contains(normalize-space(.), ${w})]`).join('');
+    // "The button nearest to …" says the button's words twice: in the search for it as well.
+    return (NEAREST.test(s) ? before.split(said).join(loose) : before) + own.replace(said, () => loose);
   }
   const parts = s.split(CHAIN);
   parts[parts.length - 1] = 'reads=';
@@ -91,6 +96,7 @@ function relax(selector, fixed) {
 // Null when the step knows no words, or its own rule compares them (then that rule's own
 // answer, "it reads “Pending”", is the better one).
 export function wordsOf(action, locators) {
+  if (action && action.first_selector_only === true) return null;   // a person said: this selector, and what it finds
   const list = (locators || []).map(String);
   const recorded = list.map(wordsInSelector).find(w => w) || null;
   let rules = [];

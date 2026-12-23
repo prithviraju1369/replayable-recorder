@@ -1,5 +1,6 @@
 import { happenedAt } from './eventTime.js';
 import { generateSelectors, detectLocatorType } from '../selectors/SelectorGenerator.js';
+import { sameKind, dataSeen } from '../selectors/sameKind.js';
 import { extractValue, detectInputType, secretFieldName, assertionValue } from './ValueExtractor.js';
 import { textSample } from '../selectors/shadowQuery.js';
 import { urlToPathPattern } from '../services/NetworkCapture.js';
@@ -36,6 +37,19 @@ export function resolveClickTarget(el) {
 
 const POINTER_TYPES = new Set(['click', 'dblclick', 'rightclick']);
 
+// A step on something whose words are data (a hotel an assistant found) also says of what kind it
+// is, for the run whose page shows others (selectors/sameKind.js). `seen`: the data of the lists
+// this recording touched, so the panel a card opens is known by it.
+const seen = dataSeen();
+function withKind(action, el, acts = false) {
+  try {
+    const kind = action.locatorValues.length ? sameKind(el, action.locatorValues, { seen, acts }) : null;
+    if (kind) action.byKind = kind;
+    if (el && el.isConnected) seen.add(el);
+  } catch { /* the step stands without it */ }
+  return action;
+}
+
 // `overrides`: actionType, inputType, value, visualCheckData, capturedAt, `typed` (a fill
 // whose text the keyboard brought, EventRecorder `_cameFromKey`) and `locatorValues` for an
 // element that has left the page since its selectors were taken (a typed-in field the
@@ -68,6 +82,7 @@ export function buildAction(event, overrides = {}) {
     if (actionType === 'fill' && action.value != null && String(action.value) !== '') { action.secretValue = String(action.value); action.value = `{{${secret}}}`; }
     else if (actionType !== 'fill') action.value = null;
   }
+  if (!secret && (POINTER_TYPES.has(actionType) || actionType === 'hover')) withKind(action, el, POINTER_TYPES.has(actionType));
   return action;
 }
 
@@ -459,7 +474,7 @@ export function buildAssertionAction(event, assertType = 'assert-element-visible
   // "validate" in the dashboard. Never a secret field's content: a check on a filled
   // password box used to store the password.
   const capturedValue = assertionValue(el, secretName || secretFieldName(el));
-  return {
+  const action = {
     sequence: sequenceCounter,
     actionType: assertType,
     url: window.location.href,
@@ -470,6 +485,7 @@ export function buildAssertionAction(event, assertType = 'assert-element-visible
     visualCheckData: null,
     capturedAt: Date.now(),
   };
+  return assertType === 'assert-element-visible' ? withKind(action, el) : action;
 }
 
 // "Element has…": the element the person chose in the parent chain (not necessarily the
@@ -478,7 +494,7 @@ export function buildAssertionAction(event, assertType = 'assert-element-visible
 export function buildElementHasAction(element, { target, rules }, { selectorsFor = generateSelectors } = {}) {
   const selectors = selectorsFor(element);
   sequenceCounter++;
-  return {
+  const action = {
     sequence: sequenceCounter,
     actionType: 'assert-element-has',
     url: window.location.href,
@@ -489,6 +505,7 @@ export function buildElementHasAction(element, { target, rules }, { selectorsFor
     visualCheckData: null,
     capturedAt: Date.now(),
   };
+  return withKind(action, element);
 }
 
 // "Page is accessible": an axe-core scan of the whole page (no element, no locators) or of
@@ -648,7 +665,7 @@ export function buildRememberAction(element, { name, from = 'text', attribute = 
   if (String(sample || '').trim()) spec.sample = String(sample).trim().slice(0, 80);
   if (from === 'attribute' && attribute) spec.attribute = String(attribute);
   if (pattern && String(pattern).trim()) spec.pattern = String(pattern).trim();
-  return {
+  const action = {
     sequence: sequenceCounter,
     actionType: 'remember',
     url: window.location.href,
@@ -659,6 +676,7 @@ export function buildRememberAction(element, { name, from = 'text', attribute = 
     visualCheckData: null,
     capturedAt: Date.now(),
   };
+  return withKind(action, element);
 }
 
 // "Page address or title": { what: 'address' | 'title', op, value }. An address that
