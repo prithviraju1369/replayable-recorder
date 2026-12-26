@@ -576,7 +576,7 @@ export function elementRuleWords(r = {}) {
   if (typeof r.says === 'string' && r.says.trim() && r.saysFor === ruleSignature(r)) return clip(r.says.trim(), 80);
   const label = (n) => { const m = { id: 'Id', href: 'Link', role: 'Role', title: 'Title', alt: 'Alt text', name: 'Name', type: 'Type', placeholder: 'Placeholder', value: 'Value', src: 'Image address', for: 'Label for', tabindex: 'Tab order' }[n]; if (m) return m; if (/^data-/.test(String(n))) return String(n); const b = String(n || '').replace(/^aria-/, '').replace(/[-_]+/g, ' ').trim(); return b ? b.charAt(0).toUpperCase() + b.slice(1) : String(n || ''); };
   const shown = (n, v) => (/^aria-/.test(String(n)) && (v === 'true' || v === 'false') ? (v === 'true' ? 'yes' : 'no') : String(v ?? ''));
-  const states = { enabled: 'can be clicked', disabled: 'cannot be clicked', checked: 'is ticked', unchecked: 'is not ticked', visible: 'is shown', hidden: 'is on the page but not shown', focused: 'has keyboard focus', notFocused: 'does not have keyboard focus', inView: 'can be seen without scrolling', notInView: 'cannot be seen without scrolling', present: 'is on the page (shown or hidden)', absent: 'is not on the page at all' };
+  const states = { enabled: 'can be clicked', disabled: 'cannot be clicked', checked: 'is ticked', unchecked: 'is not ticked', visible: 'is shown', hidden: 'is on the page but not shown', focused: 'has keyboard focus', notFocused: 'does not have keyboard focus', inView: 'can be seen without scrolling', notInView: 'cannot be seen without scrolling', wholeInView: 'fits wholly inside the window', present: 'is on the page (shown or hidden)', absent: 'is not on the page at all' };
   if (r.kind === 'class') return r.present === false ? `does not have class “${r.name}”` : `has class “${r.name}”`;
   if (r.kind === 'attribute') return r.op === 'exists' ? `has the attribute “${r.name}”` : r.op === 'notExists' ? `does not have the attribute “${r.name}”` : r.op === 'notEquals' ? `${label(r.name)} is not “${shown(r.name, r.value)}”` : r.op === 'notContains' ? `${label(r.name)} does not contain “${shown(r.name, r.value)}”` : r.op === 'matches' ? `${label(r.name)} matches the pattern ${shown(r.name, r.value)}` : `${label(r.name)} ${r.op === 'contains' ? 'contains' : 'is'} “${shown(r.name, r.value)}”`;
   if (r.kind === 'state') return states[r.name] || String(r.name || '');
@@ -598,7 +598,13 @@ export function elementRuleWords(r = {}) {
   if (r.kind === 'value') return `${r.of === 'option' ? 'chosen option' : 'current value'} ${compareWords(r.op, r.value)}`;
   if (r.kind === 'style') return `${STYLE_WORDS[r.name] || String(r.name || '').replace(/-/g, ' ')} is ${r.op === 'notEquals' ? 'not ' : ''}“${colourWords(r.value)}”`;
   if (r.kind === 'property') return r.op === 'exists' ? `has “${r.name}”` : r.op === 'notExists' ? `has no “${r.name}”` : `“${r.name}” ${compareWords(r.op, r.value)}`;
-  if (r.kind === 'size') return `${SIZE_WORDS[r.name] || r.name} ${compareWords(r.op, r.value)}`;
+  // "height is less than the window’s height" (runner elementFacts.js `against`), "height is card height as it was" (a kept value).
+  if (r.kind === 'size') {
+    const than = { equals: 'is', notEquals: 'is not', gt: 'is more than', gte: 'is at least', lt: 'is less than', lte: 'is at most' }[r.op || 'equals'] || String(r.op);
+    if (r.against === 'window') return `${SIZE_WORDS[r.name] || r.name} ${than} ${r.percent == null || Number(r.percent) === 100 ? '' : `${Number(r.percent)}% of `}the window’s ${r.name === 'width' || r.name === 'x' ? 'width' : 'height'}`;
+    const was = typeof r.value === 'string' ? r.value.match(/^\s*\{\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*\}\}\s*$/) : null;
+    return `${SIZE_WORDS[r.name] || r.name} ${was ? `${than.replace(/^is( not)?$/, 'is$1 the same as')} the remembered ${was[1]}` : compareWords(r.op, r.value)}`;
+  }
   return 'unknown rule';
 }
 
@@ -804,9 +810,11 @@ export function pageSentence(spec = {}, { the = false } = {}) {
 // was recorded (`sample`): "cart count: “1”".
 export function rememberSentence(spec = {}) {
   const s = spec || {};
-  const what = s.from === 'value' || s.from === 'raw' ? 'what it holds' : s.from === 'attribute' ? `the ${s.attribute || 'detail'}` : 'the text';
+  const what = s.from === 'value' || s.from === 'raw' ? 'what it holds' : s.from === 'attribute' ? `the ${s.attribute || 'detail'}` : s.from === 'size' ? `the ${SIZE_WORDS[s.size] || 'size'}` : 'the text';
   const label = typeof s.label === 'string' && s.label.trim() ? clip(s.label, 40) : '';
   if (label && typeof s.sample === 'string' && s.sample.trim() !== '') return `${label}: “${clip(s.sample, 40)}”`;
+  // A value of the page's own scripts: "WINDOW_HEIGHT from “window.innerHeight”".
+  if (s.from === 'js') return `${label || s.name || 'a value'} from “${clip(s.js, 60)}”`;
   return `${label || s.name || 'a value'} from ${what} of ${s.target || 'something on the page'}`;
 }
 // How a remembered value is called where a person reads it: the name as it was typed when

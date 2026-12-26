@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Replayable Recorder",
-  "version": "1.0.50",
+  "version": "1.0.51",
   "description": "Record a flow in your browser, add checks, and replay it as a test on Replayable.",
   "permissions": [
     "activeTab",

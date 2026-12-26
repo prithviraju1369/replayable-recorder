@@ -163,14 +163,16 @@ export function judgeCompare(spec, reads) {
 }
 
 // "Total should be Subtotal + Tax, which is 43.25, but it is 44 (Subtotal 40, Tax 3.25)"
+// " and total is 12", and nothing of a value that is its own name (a number or a text written in the check).
+const termIs = (t) => (String(t.label).trim() === String(t.shown).replace(/^“|”$/g, '').trim() ? '' : ` and ${t.label} is ${t.shown}`);
 export function compareFailureMessage(spec, judged) {
   if (judged.reason) return `${valueWords(spec.left)} ${OP_SHOULD[spec.as][spec.op]} ${rightWords(spec)}, but ${judged.reason}`;
   const several = spec.right.length > 1 || spec.right[0].sign === '-';
   const parts = judged.terms.map(t => `${t.label} ${t.shown}`).join(', ');
   if (spec.as === 'number') {
-    return `${valueWords(spec.left)} ${OP_SHOULD.number[spec.op]} ${rightWords(spec)}${several ? `, which is ${judged.total}` : ''}, but it is ${judged.left.shown}${several ? ` (${parts})` : ` and ${judged.terms[0].label} is ${judged.terms[0].shown}`}`;
+    return `${valueWords(spec.left)} ${OP_SHOULD.number[spec.op]} ${rightWords(spec)}${several ? `, which is ${judged.total}` : ''}, but it is ${judged.left.shown}${several ? ` (${parts})` : termIs(judged.terms[0])}`;
   }
-  return `${valueWords(spec.left)} ${OP_SHOULD[spec.as][spec.op]} ${rightWords(spec)}, but it is ${judged.left.shown} and ${judged.terms[0].label} is ${judged.terms[0].shown}`;
+  return `${valueWords(spec.left)} ${OP_SHOULD[spec.as][spec.op]} ${rightWords(spec)}, but it is ${judged.left.shown}${termIs(judged.terms[0])}`;
 }
 
 // What a run keeps of a comparison, for its page.

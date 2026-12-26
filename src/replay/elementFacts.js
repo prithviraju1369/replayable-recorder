@@ -11,7 +11,8 @@
 //   { kind: 'attribute', name, op, value?, of? }           op: equals | notEquals | contains | notContains | matches | exists | notExists;
 //                                                          `of: 'resolved'`: an address compares as the browser reads
 //                                                          it, whole, as well as it is written
-//   { kind: 'state', name }                                enabled | disabled | checked | unchecked | visible | hidden | focused | notFocused | inView | notInView
+//   { kind: 'state', name }                                enabled | disabled | checked | unchecked | visible | hidden | focused | notFocused | inView | notInView |
+//                                                        wholeInView (all of it is inside the window: desktop app 1.1.57, recorder 1.0.51)
 //     (`native: true`, a check that came from code: enabled and disabled as HTML has them, not as aria says;
 //      `seen: true` on visible / hidden: as a person sees it, so what is transparent is hidden: `facts.seen`)
 //   { kind: 'count', selector, code?, op, value }          op: equals | gte | lte; elements matching `selector`, or,
@@ -29,6 +30,9 @@
 //   { kind: 'property', name, op, value?, matchCase? }     what the page's script sees (el.validationMessage, el.dataset.id,
 //                                                          el.options.length); op: VALUE_OPS, exists, notExists; never a password
 //   { kind: 'size', name, op, value }                      width | height | x | y, in pixels, as it stands on the screen
+//   { kind: 'size', name, op, against: 'window', percent } the same, set against the window a run has (its height for height
+//                                                          and y, its width for width and x): `percent` of it, 100 when
+//                                                          it says none (desktop app 1.1.57, recorder 1.0.51)
 // The text, value and style rules compare with valueCompare.js (text, numbers, dates, colours).
 import { compareValue, opWords, opShould, clipText, sameStyleValue, showColor, execPattern } from './valueCompare.js';
 
@@ -37,7 +41,7 @@ export const ATTRIBUTE_OPS = ['equals', 'notEquals', 'contains', 'notContains', 
 export const SIZE_NAMES = ['width', 'height', 'x', 'y'];
 // A property by its name, or one step further into what holds others: dataset.id, validity.valid.
 export const PROPERTY_NAME = /^(?:[A-Za-z][A-Za-z0-9]{0,60}|(?:dataset|style|validity|files|options|selectedOptions|children|classList)\.[A-Za-z0-9_]{1,60})$/;
-export const STATE_NAMES = ['enabled', 'disabled', 'checked', 'unchecked', 'visible', 'hidden', 'focused', 'notFocused', 'inView', 'notInView', 'present', 'absent'];
+export const STATE_NAMES = ['enabled', 'disabled', 'checked', 'unchecked', 'visible', 'hidden', 'focused', 'notFocused', 'inView', 'notInView', 'wholeInView', 'present', 'absent'];
 // "Is on the page, shown or hidden" (`present`): it was found, and its facts were read.
 // "Is not on the page at all" (`absent`): neither shown nor hidden, no such element. It is the one rule about an
 // element that is not there, so it stands alone in its check, and the engines look for the element with
@@ -161,10 +165,28 @@ export function readElementFacts(el, options) {
     } catch (e) { /* not rendered: no styles */ }
   }
   // Where it is on the screen, and whether any of it can be seen without scrolling.
-  let size = null, inView = false;
+  let size = null, inView = false, windowSize = null, outside = null;
   try {
     const r = el.getBoundingClientRect(), win = el.ownerDocument.defaultView;
     size = { width: r.width, height: r.height, x: r.x, y: r.y };
+    // The window as a person sees it. On a phone whose page is too wide, innerWidth and innerHeight grow with
+    // the page: what is seen is the visual viewport (a scrollbar's width between the two is no such growth).
+    const seenOf = (whole, part) => (part > 0 && whole - part > 30 ? part : whole);
+    const sizeOf = (w) => { const vv = w.visualViewport; return { width: seenOf(w.innerWidth, vv ? vv.width * vv.scale : 0), height: seenOf(w.innerHeight, vv ? vv.height * vv.scale : 0) }; };
+    // In a frame, the window is still the browser's: every frame around the element is climbed, and how far the
+    // element goes over an edge is the most of any of them (a frame cuts off too). A frame of another site does
+    // not say where it stands: then nothing is measured (`windowSize` stays null).
+    const over = { below: 0, above: 0, right: 0, left: 0 };
+    for (let w = win, x = r.x, y = r.y; ;) {
+      const own = sizeOf(w);
+      over.below = Math.max(over.below, y + r.height - own.height); over.above = Math.max(over.above, -y);
+      over.right = Math.max(over.right, x + r.width - own.width); over.left = Math.max(over.left, -x);
+      if (w === w.top) { windowSize = own; outside = over; break; }
+      let around = null; try { around = w.frameElement; } catch (e) { /* another site's */ }
+      if (!around) break;
+      const f = around.getBoundingClientRect();
+      x += f.x + around.clientLeft; y += f.y + around.clientTop; w = around.ownerDocument.defaultView;
+    }
     inView = visible && r.bottom > 0 && r.right > 0 && r.top < win.innerHeight && r.left < win.innerWidth;
   } catch (e) { size = null; }
   // What the page's script sees. Of a password field nothing that could hold what was typed.
@@ -186,7 +208,7 @@ export function readElementFacts(el, options) {
       properties[name] = v == null ? { value: null } : typeof v === 'object' || typeof v === 'function' ? { value: typeof v.length === 'number' ? `[${v.length}]` : 'there' } : { value: String(v).slice(0, 4000) };
     } catch (e) { properties[name] = { value: null }; }
   }
-  const facts = { tag, classes, attributes, enabled, htmlDisabled, checked, visible, counts, text, content, value, raw, filled, resolved, valueKind, focused, styles, size, inView, properties };
+  const facts = { tag, classes, attributes, enabled, htmlDisabled, checked, visible, counts, text, content, value, raw, filled, resolved, valueKind, focused, styles, size, windowSize, outside, inView, properties };
   if (seen !== undefined) facts.seen = seen;
   if (options && options.exact) { facts.exactText = exactText; facts.exactContent = exactContent; }
   return facts;
@@ -250,7 +272,22 @@ export function attributeValueLabel(name, value) {
   return String(value ?? '');
 }
 
-const STATE_WORDS = { enabled: 'can be clicked', disabled: 'cannot be clicked', checked: 'is ticked', unchecked: 'is not ticked', visible: 'is shown', hidden: 'is hidden', focused: 'has keyboard focus', notFocused: 'does not have keyboard focus', inView: 'can be seen without scrolling', notInView: 'cannot be seen without scrolling', present: 'is on the page (shown or hidden)', absent: 'is not on the page at all' };
+const STATE_WORDS = { enabled: 'can be clicked', disabled: 'cannot be clicked', checked: 'is ticked', unchecked: 'is not ticked', visible: 'is shown', hidden: 'is hidden', focused: 'has keyboard focus', notFocused: 'does not have keyboard focus', inView: 'can be seen without scrolling', notInView: 'cannot be seen without scrolling', wholeInView: 'fits wholly inside the window', present: 'is on the page (shown or hidden)', absent: 'is not on the page at all' };
+// "Its height is at most 50% of the window’s height": which side of the window a measure is set against, and its share.
+export const againstWindow = (r) => !!r && r.kind === 'size' && r.against === 'window';
+const WINDOW_OPS = { equals: 'is', notEquals: 'is not', gt: 'is more than', gte: 'is at least', lt: 'is less than', lte: 'is at most' };
+const windowSide = (r) => (r.name === 'width' || r.name === 'x' ? 'width' : 'height');
+const windowPercent = (r) => (r.percent == null ? 100 : Number(r.percent));
+const windowShare = (r) => `${windowPercent(r) === 100 ? '' : `${windowPercent(r)}% of `}the window’s ${windowSide(r)}`;
+const px = (n) => Math.round(n * 100) / 100;
+const OTHER_SITE = 'it is in a frame of another site, so it could not be set against the window';
+// How far a thing goes over the window's edges, in words, or null when all of it is inside (a part of a pixel is none).
+function overTheEdge(f) {
+  const o = f.outside;
+  if (!o) return f.size ? OTHER_SITE : 'it could not be measured';
+  const over = [[o.below, 'below'], [o.above, 'above'], [o.right, 'to the right of'], [o.left, 'to the left of']].filter(([by]) => by >= 1);
+  return over.length ? `it goes ${over.map(([by, side]) => `${Math.round(by)} pixels ${side}`).join(' and ')} the window` : null;
+}
 const SIZE_WORDS = { width: 'width', height: 'height', x: 'distance from the left', y: 'distance from the top' };
 // What a text or value rule is about: "text", "current value", "chosen option".
 export function valueSubject(rule) {
@@ -298,6 +335,7 @@ export function ruleWords(rule) {
   if (r.kind === 'text' || r.kind === 'value') return `${valueSubject(r)} ${opWords(r.op, r.value)}`;
   if (r.kind === 'style') return `${styleLabel(r.name)} is ${r.op === 'notEquals' ? 'not ' : ''}“${showColor(r.value)}”`;
   if (r.kind === 'property') return r.op === 'exists' ? `has “${r.name}”` : r.op === 'notExists' ? `has no “${r.name}”` : `“${r.name}” ${opWords(r.op, r.value)}`;
+  if (againstWindow(r)) return `${SIZE_WORDS[r.name] || r.name} ${WINDOW_OPS[r.op] || r.op} ${windowShare(r)}`;
   if (r.kind === 'size') return `${SIZE_WORDS[r.name] || r.name} ${opWords(r.op, r.value)}`;
   return 'unknown rule';
 }
@@ -349,6 +387,10 @@ export function evaluateElementRule(rule, facts) {
       if (name === 'notInView') return f.inView === false;
       return false;
     };
+    if (r.name === 'wholeInView') {
+      const over = f.visible === true ? overTheEdge(f) : 'it is hidden';
+      return { passed: !over, actual: over || `it ${STATE_WORDS.wholeInView}` };
+    }
     const opposite = { enabled: 'disabled', disabled: 'enabled', checked: 'unchecked', unchecked: 'checked', visible: 'hidden', hidden: 'visible', focused: 'notFocused', notFocused: 'focused', inView: 'notInView', notInView: 'inView' };
     const passed = now(r.name);
     const actualName = passed ? r.name : (opposite[r.name] && now(opposite[r.name]) ? opposite[r.name] : null);
@@ -407,6 +449,12 @@ export function evaluateElementRule(rule, facts) {
   if (r.kind === 'size') {
     const have = f.size && SIZE_NAMES.includes(r.name) ? f.size[r.name] : null;
     if (have == null) return { passed: false, actual: 'it could not be measured' };
+    if (againstWindow(r)) {
+      const whole = f.windowSize ? f.windowSize[windowSide(r)] : null, percent = windowPercent(r);
+      if (!(whole > 0) || !(percent > 0) || !WINDOW_OPS[r.op]) return { passed: false, actual: f.windowSize ? 'it could not be set against the window' : OTHER_SITE };
+      const limit = px(whole * percent / 100), is = px(have);
+      return { passed: compareValue(r.op === 'equals' ? 'numEquals' : r.op === 'notEquals' ? 'numEquals' : r.op, String(is), String(limit)).passed !== (r.op === 'notEquals'), actual: `it is ${is} pixels, ${windowShare(r)} is ${limit}` };
+    }
     const n = Math.round(have * 100) / 100, c = compareValue(r.op === 'equals' ? 'numEquals' : r.op, String(n), String(r.value));
     return { passed: r.op === 'notEquals' ? Number(r.value) !== n : c.passed, actual: c.note || `it is ${n} pixels` };
   }
@@ -418,7 +466,7 @@ export function evaluateElementRules(rules, facts) {
 }
 
 // What a missed rule reads like, with what was there instead.
-const STATE_SHOULD = { enabled: 'be clickable', disabled: 'not be clickable', checked: 'be ticked', unchecked: 'not be ticked', visible: 'be shown', hidden: 'be hidden', focused: 'have keyboard focus', notFocused: 'not have keyboard focus', inView: 'be seen without scrolling', notInView: 'not be seen without scrolling', present: 'be on the page', absent: 'not be on the page at all' };
+const STATE_SHOULD = { enabled: 'be clickable', disabled: 'not be clickable', checked: 'be ticked', unchecked: 'not be ticked', visible: 'be shown', hidden: 'be hidden', focused: 'have keyboard focus', notFocused: 'not have keyboard focus', inView: 'be seen without scrolling', notInView: 'not be seen without scrolling', wholeInView: 'fit wholly inside the window', present: 'be on the page', absent: 'not be on the page at all' };
 // A rule that says in a person's words what it is about, written by the recorder beside the rule it
 // was made for (`says`, `saysFor`: stepWords.js saidRule). Of a star rating ("shows 3 of 5 stars":
 // the page keeps the rating in a style name or a spoken label) the failure says it in those words,
@@ -462,6 +510,7 @@ export function ruleFailure(rule, actual) {
   if (r.kind === 'text' || r.kind === 'value') return `${valueSubject(r)} ${opShould(r.op, r.value)} (${actual})`;
   if (r.kind === 'style') return `${styleLabel(r.name)} should ${r.op === 'notEquals' ? 'not ' : ''}be “${showColor(r.value)}” (${actual})`;
   if (r.kind === 'property') return r.op === 'exists' ? `it should have “${r.name}” (${actual})` : r.op === 'notExists' ? `it should have no “${r.name}” (${actual})` : `“${r.name}” ${opShould(r.op, r.value)} (${actual})`;
+  if (againstWindow(r)) return `${SIZE_WORDS[r.name] || r.name} should ${(WINDOW_OPS[r.op] || String(r.op)).replace(/^is not/, 'not be').replace(/^is/, 'be')} ${windowShare(r)} (${actual})`;
   if (r.kind === 'size') return `${SIZE_WORDS[r.name] || r.name} ${opShould(r.op, r.value)} (${actual})`;
   return `a rule could not be checked (${actual})`;
 }
@@ -481,7 +530,8 @@ export function elementFailureMessage(target, results) {
 // variable later steps use as {{NAME}}; `from` is 'text' (what the element shows), 'content'
 // (the text it holds), 'value' (what a field holds; a drop-down's words), 'raw' (the value
 // the page's script sees) or 'attribute' (with `attribute`, and `of: 'resolved'` for an
-// address as the browser reads it, whole); `pattern` keeps one part of it:
+// address as the browser reads it, whole), or 'size' (with `size`: width | height | x | y, in pixels); 'js' is a value
+// of the page's own scripts, no element (browserSteps.js rememberPageValue); `pattern` keeps one part of it:
 // its first group, or the whole match ("Order #(\w+-\d+)" keeps "A-1023").
 export const REMEMBER_NAME = /^[A-Z][A-Z0-9_]*$/;
 export function parseRememberSpec(value) {
@@ -513,6 +563,9 @@ export function rememberFrom(spec, facts) {
   } else if (spec.from === 'style') {
     if (!f.styles || !f.styles[spec.style]) return { ok: false, reason: 'it could not be read' };
     raw = String(f.styles[spec.style]);
+  } else if (spec.from === 'size') {
+    if (!f.size || !SIZE_NAMES.includes(spec.size)) return { ok: false, reason: 'it could not be measured' };
+    raw = String(px(f.size[spec.size]));
   } else if (spec.from === 'property') {
     const have = f.properties ? f.properties[spec.property] : null;
     if (!have || have.secret || have.value == null) return { ok: false, reason: 'it has none' };
@@ -536,7 +589,7 @@ export function rememberFrom(spec, facts) {
 // "Remember “A-1023” as ORDER_NUMBER" needs the value; before a run only the name is known.
 export function rememberWords(spec) {
   const s = spec || {};
-  const what = s.from === 'value' || s.from === 'raw' ? 'what it holds' : s.from === 'attribute' ? `its ${attributeLabel(s.attribute)}` : 'its text';
+  const what = s.from === 'value' || s.from === 'raw' ? 'what it holds' : s.from === 'attribute' ? `its ${attributeLabel(s.attribute)}` : s.from === 'size' ? `its ${SIZE_WORDS[s.size] || 'size'}` : 'its text';
   return `${what} as ${s.name || '?'}`;
 }
 export function rememberFailureMessage(spec, reason) {
