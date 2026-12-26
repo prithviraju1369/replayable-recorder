@@ -579,6 +579,12 @@ export function elementRuleWords(r = {}) {
   const states = { enabled: 'can be clicked', disabled: 'cannot be clicked', checked: 'is ticked', unchecked: 'is not ticked', visible: 'is shown', hidden: 'is on the page but not shown', focused: 'has keyboard focus', notFocused: 'does not have keyboard focus', inView: 'can be seen without scrolling', notInView: 'cannot be seen without scrolling', wholeInView: 'fits wholly inside the window', present: 'is on the page (shown or hidden)', absent: 'is not on the page at all' };
   if (r.kind === 'class') return r.present === false ? `does not have class “${r.name}”` : `has class “${r.name}”`;
   if (r.kind === 'attribute') return r.op === 'exists' ? `has the attribute “${r.name}”` : r.op === 'notExists' ? `does not have the attribute “${r.name}”` : r.op === 'notEquals' ? `${label(r.name)} is not “${shown(r.name, r.value)}”` : r.op === 'notContains' ? `${label(r.name)} does not contain “${shown(r.name, r.value)}”` : r.op === 'matches' ? `${label(r.name)} matches the pattern ${shown(r.name, r.value)}` : `${label(r.name)} ${r.op === 'contains' ? 'contains' : 'is'} “${shown(r.name, r.value)}”`;
+  // Against another element: "height is less than the height of “Cart panel”", "says the same as “Total”".
+  if (r.against === 'element' && r.other && (r.kind === 'size' || r.kind === 'text')) {
+    const to = `the ${r.kind === 'text' ? 'text' : SIZE_WORDS[r.name] || 'size'} of ${r.other.target || 'another element'}`;
+    if (r.kind === 'text') return r.op === 'equals' ? `says the same as ${r.other.target || 'another element'}` : r.op === 'notEquals' ? `does not say the same as ${r.other.target || 'another element'}` : `${({ contains: 'contains', notContains: 'does not contain', numEquals: 'is the same number as', gt: 'is more than', gte: 'is at least', lt: 'is less than', lte: 'is at most' })[r.op] || r.op} ${to}`;
+    return `${SIZE_WORDS[r.name] || r.name} ${({ equals: 'is the same as', notEquals: 'is not the same as', gt: 'is more than', gte: 'is at least', lt: 'is less than', lte: 'is at most' })[r.op] || r.op} ${to}`;
+  }
   if (r.kind === 'state') return states[r.name] || String(r.name || '');
   if (r.kind === 'count') return `${({ gte: 'at least ', lte: 'at most ', gt: 'more than ', lt: 'fewer than ', notEquals: 'not ' })[r.op] || ''}${Number(r.value)} like this on the page`;
   // Letter for letter (`exact`, runner elementFacts.js): the text with its spaces as they are, a line break as ↵.
@@ -594,6 +600,9 @@ export function elementRuleWords(r = {}) {
   // "is 1 more than cart badge was": a number set against a value remembered earlier.
   const step = r.op === 'numEquals' && typeof r.value === 'string' ? r.value.match(/^\s*\{\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*\}\}\s*([+-])\s*(\d+(?:\.\d+)?)\s*$/) : null;
   if (step && (r.kind === 'text' || r.kind === 'value')) return `is ${step[3]} ${step[2] === '+' ? 'more' : 'less'} than ${step[1].toLowerCase().replace(/_+/g, ' ')} was`;
+  // "is less than the remembered LIMIT": a number set against a kept value.
+  const than = (r.kind === 'text' || r.kind === 'value') && /^(?:numEquals|gte?|lte?)$/.test(r.op || '') && typeof r.value === 'string' ? r.value.match(/^\s*\{\{\s*([A-Z][A-Z0-9_]*)\s*\}\}\s*$/) : null;
+  if (than) return `${r.kind === 'value' ? 'current value ' : ''}${{ numEquals: 'is the same number as', gt: 'is more than', gte: 'is at least', lt: 'is less than', lte: 'is at most' }[r.op]} ${than[1]}`;
   if (r.kind === 'text') return compareWords(r.op, r.value);   // "is more than 0", "contains “Paid”": the subject is the element itself
   if (r.kind === 'value') return `${r.of === 'option' ? 'chosen option' : 'current value'} ${compareWords(r.op, r.value)}`;
   if (r.kind === 'style') return `${STYLE_WORDS[r.name] || String(r.name || '').replace(/-/g, ' ')} is ${r.op === 'notEquals' ? 'not ' : ''}“${colourWords(r.value)}”`;
@@ -726,6 +735,9 @@ export function compareValueWords(v) {
 }
 export function compareSentence(spec = {}) {
   const as = spec.as === 'date' || spec.as === 'text' ? spec.as : 'number';
+  const one = as === 'text' && Array.isArray(spec.right) && spec.right.length === 1 ? spec.right[0] : null;
+  // A text written in the comparison itself, not a value under a name: "SHOWN is “yes”".
+  if (one && one.kind === 'value' && one.label && one.label === one.value) return `${compareValueWords(spec.left)} ${{ equals: 'is', notEquals: 'is not', contains: 'contains' }[spec.op] || 'is'} “${one.label}”`;
   const right = (Array.isArray(spec.right) ? spec.right : []).map((t, i) => `${i === 0 ? (t && t.sign === '-' ? '− ' : '') : (t && t.sign === '-' ? '− ' : '+ ')}${compareValueWords(t)}`).join(' ');
   return `${compareValueWords(spec.left)} ${(COMPARE_OP_WORDS[as] || COMPARE_OP_WORDS.number)[spec.op] || 'is'} ${right || 'another value'}`;
 }
@@ -808,10 +820,28 @@ export function pageSentence(spec = {}, { the = false } = {}) {
 // A step made in the recorder also carries the name as the person typed it (`label`, "cart
 // count"; `name` is the form the engines need, CART_COUNT) and what the value read when it
 // was recorded (`sample`): "cart count: “1”".
+// What is not a text, a field, an attribute or a side of it, after "PRICE: " (runner elementValues.js).
+const SAVED_MANY = { count: 'how many there are like', texts: 'the texts of', lowest: 'the lowest number of', highest: 'the highest number of', total: 'the sum of' };
+const SAVED_STATES = { shown: 'is shown', ticked: 'is ticked', enabled: 'can be clicked', inView: 'can be seen without scrolling' };
+const SAVED_PROPERTIES = { scrollHeight: 'the height of all the content of', scrollTop: 'how far down it is scrolled:' };
+export const NUMBER_PART = '(?:(?<!\\w)-)?\\d+(?:[.,]\\d+)*';   // the first number of a text, as it is written: "$1,049.50" → 1,049.50
+function savedWords(s, on) {
+  if (s.pattern === NUMBER_PART && (!s.from || s.from === 'text' || s.from === 'value')) return `the first number in ${on}`;
+  if (s.from === 'like') return `${SAVED_MANY[s.of] || 'the ones like'} ${s.of === 'count' ? on : s.which === 'locator' ? `all ${on}` : `${on} and the others like it`}${s.order === 'any' ? ', whatever the order' : ''}`;
+  if (s.from === 'state') return `whether ${on} ${SAVED_STATES[s.state] || 'is so'}`;
+  if (s.from === 'gap') return `the gap ${s.side === 'across' ? 'across' : 'down'} between ${on} and ${(s.other && s.other.target) || 'another element'}`;
+  if (s.from === 'time') return `the seconds until ${on} is shown`;
+  if (s.from === 'count') return `how many there are of ${on}`;
+  if (s.from === 'property') return `${SAVED_PROPERTIES[s.property] || `“${clip(s.property, 40)}” of`} ${on}`;
+  if (s.from === 'style') return `the ${STYLE_WORDS[s.style] || String(s.style || 'style').replace(/-/g, ' ')} of ${on}`;
+  return null;
+}
 export function rememberSentence(spec = {}) {
   const s = spec || {};
   const what = s.from === 'value' || s.from === 'raw' ? 'what it holds' : s.from === 'attribute' ? `the ${s.attribute || 'detail'}` : s.from === 'size' ? `the ${SIZE_WORDS[s.size] || 'size'}` : 'the text';
   const label = typeof s.label === 'string' && s.label.trim() ? clip(s.label, 40) : '';
+  const on = s.target || 'something on the page', called = label || s.name || 'a value', kept = savedWords(s, on);
+  if (kept) return `${called}: ${kept}`;
   if (label && typeof s.sample === 'string' && s.sample.trim() !== '') return `${label}: “${clip(s.sample, 40)}”`;
   // A value of the page's own scripts: "WINDOW_HEIGHT from “window.innerHeight”".
   if (s.from === 'js') return `${label || s.name || 'a value'} from “${clip(s.js, 60)}”`;

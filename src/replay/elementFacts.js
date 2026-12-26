@@ -275,6 +275,11 @@ export function attributeValueLabel(name, value) {
 const STATE_WORDS = { enabled: 'can be clicked', disabled: 'cannot be clicked', checked: 'is ticked', unchecked: 'is not ticked', visible: 'is shown', hidden: 'is hidden', focused: 'has keyboard focus', notFocused: 'does not have keyboard focus', inView: 'can be seen without scrolling', notInView: 'cannot be seen without scrolling', wholeInView: 'fits wholly inside the window', present: 'is on the page (shown or hidden)', absent: 'is not on the page at all' };
 // "Its height is at most 50% of the window’s height": which side of the window a measure is set against, and its share.
 export const againstWindow = (r) => !!r && r.kind === 'size' && r.against === 'window';
+// "Its height is less than the height of “Cart panel”", "says the same as “Total”": set against another element (elementValues.js).
+export const againstElement = (r) => !!r && (r.kind === 'size' || r.kind === 'text') && r.against === 'element' && !!r.other;
+const THAT_ONE = '\u0001';
+const besideWords = (r, words) => words.replace(new RegExp(`“?${THAT_ONE}”?`), `the ${r.kind === 'text' ? 'text' : SIZE_WORDS[r.name] || 'size'} of ${r.other.target || 'the other element'}`);
+const sizeOp = (r, should) => { const w = `${WINDOW_OPS[r.op] || r.op} ${THAT_ONE}`; return should ? w.replace(/^is not/, 'should not be').replace(/^is/, 'should be') : w; };
 const WINDOW_OPS = { equals: 'is', notEquals: 'is not', gt: 'is more than', gte: 'is at least', lt: 'is less than', lte: 'is at most' };
 const windowSide = (r) => (r.name === 'width' || r.name === 'x' ? 'width' : 'height');
 const windowPercent = (r) => (r.percent == null ? 100 : Number(r.percent));
@@ -311,6 +316,7 @@ export function ruleWords(rule) {
     if (r.op === 'matches') return `${label} matches the pattern ${shown}`;
     return `${label} is “${shown}”`;
   }
+  if (againstElement(r)) return besideWords(r, r.kind === 'text' ? opWords(r.op, THAT_ONE) : `${SIZE_WORDS[r.name] || r.name} ${sizeOp(r)}`);
   if (r.kind === 'state') return STATE_WORDS[r.name] || String(r.name || '');
   if (r.kind === 'count') {
     const n = Number(r.value);
@@ -504,6 +510,7 @@ export function ruleFailure(rule, actual) {
     if (r.op === 'matches') return `${label} should match ${shown} (${actual})`;
     return `${label} should ${{ contains: 'contain', notContains: 'not contain', notEquals: 'not be' }[r.op] || 'be'} “${shown}” (${actual})`;
   }
+  if (againstElement(r)) return `${besideWords(r, r.kind === 'text' ? `text ${opShould(r.op, THAT_ONE)}` : `${SIZE_WORDS[r.name] || r.name} ${sizeOp(r, true)}`)} (${actual})`;
   if (r.kind === 'state') return actual === TRANSPARENT ? TRANSPARENT : `it should ${STATE_SHOULD[r.name] || r.name} (${actual})`;
   if (r.kind === 'count') return `expected ${ruleWords(r)}, but ${actual}`;
   if (exactRule(r)) return `text should ${{ equals: 'be', notEquals: 'not be', contains: 'contain', notContains: 'not contain' }[r.op]} ${showExact(r.value)}, ${EXACT_WORDS} (${actual})`;

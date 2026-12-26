@@ -91,11 +91,16 @@ export function valueWords(v) {
   return v.label || 'a value';
 }
 // "Total is Subtotal + Tax", "Results is how many cards there are", "Delivery is after Order date".
+// A text written in the comparison itself, not a value under a name: "SHOWN is “yes”".
+const written = (spec) => spec.as === 'text' && spec.right.length === 1 && spec.right[0].kind === 'value' && str(spec.right[0].label) !== '' && spec.right[0].label === str(spec.right[0].value);
+const WRITTEN = { equals: ['is', 'should be'], notEquals: ['is not', 'should not be'], contains: ['contains', 'should contain'] };
+const opOf = (spec, should) => (written(spec) && WRITTEN[spec.op] ? WRITTEN[spec.op][should ? 1 : 0] : (should ? OP_SHOULD : OP_WORDS)[spec.as][spec.op]);
 export function rightWords(spec) {
+  if (written(spec)) return `“${spec.right[0].label}”`;
   return spec.right.map((t, i) => `${i === 0 ? (t.sign === '-' ? '− ' : '') : (t.sign === '-' ? '− ' : '+ ')}${valueWords(t)}`).join(' ');
 }
 export function compareWords(spec) {
-  return `${valueWords(spec.left)} ${OP_WORDS[spec.as][spec.op]} ${rightWords(spec)}`;
+  return `${valueWords(spec.left)} ${opOf(spec)} ${rightWords(spec)}`;
 }
 
 // What an engine read for one value:
@@ -166,13 +171,13 @@ export function judgeCompare(spec, reads) {
 // " and total is 12", and nothing of a value that is its own name (a number or a text written in the check).
 const termIs = (t) => (String(t.label).trim() === String(t.shown).replace(/^“|”$/g, '').trim() ? '' : ` and ${t.label} is ${t.shown}`);
 export function compareFailureMessage(spec, judged) {
-  if (judged.reason) return `${valueWords(spec.left)} ${OP_SHOULD[spec.as][spec.op]} ${rightWords(spec)}, but ${judged.reason}`;
+  if (judged.reason) return `${valueWords(spec.left)} ${opOf(spec, true)} ${rightWords(spec)}, but ${judged.reason}`;
   const several = spec.right.length > 1 || spec.right[0].sign === '-';
   const parts = judged.terms.map(t => `${t.label} ${t.shown}`).join(', ');
   if (spec.as === 'number') {
     return `${valueWords(spec.left)} ${OP_SHOULD.number[spec.op]} ${rightWords(spec)}${several ? `, which is ${judged.total}` : ''}, but it is ${judged.left.shown}${several ? ` (${parts})` : termIs(judged.terms[0])}`;
   }
-  return `${valueWords(spec.left)} ${OP_SHOULD[spec.as][spec.op]} ${rightWords(spec)}, but it is ${judged.left.shown}${termIs(judged.terms[0])}`;
+  return `${valueWords(spec.left)} ${opOf(spec, true)} ${rightWords(spec)}, but it is ${judged.left.shown}${termIs(judged.terms[0])}`;
 }
 
 // What a run keeps of a comparison, for its page.

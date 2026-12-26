@@ -74,6 +74,8 @@ export function fillNode(node, variables, text, key = '') {
 
 const parsed = (v) => { if (typeof v !== 'string') return v; try { return JSON.parse(v); } catch { return null; } };
 const same = (text) => text;
+// "The gap to another element": that one's places. (The rest of a step that remembers is its own: a name it gives is no name it uses.)
+const gapSpec = (a) => { const s = (a?.action_type ?? a?.actionType) === 'remember' && String(a.value ?? '').includes('"other"') ? parsed(a.value) : null; return s && s.other && typeof s.other === 'object' ? s : null; };
 // The step's own places beside its value and address: selectors, frames, a spacing or design check's
 // two elements, the headers of one "Go to". Only what changed is in the answer.
 export function fillPlaces(action, variables = {}) {
@@ -84,6 +86,8 @@ export function fillPlaces(action, variables = {}) {
   if (Array.isArray(frames) && JSON.stringify(frames).includes('{{')) out.frame_chain = fillNode(frames, variables, put);
   const check = parsed(action.visual_check_data);
   if (check && typeof check === 'object' && JSON.stringify(check).includes('{{')) out.visual_check_data = fillNode(check, variables, same);
+  const gap = gapSpec(action);
+  if (gap && JSON.stringify(gap.other).includes('{{')) out.value = JSON.stringify({ ...gap, other: fillNode(gap.other, variables, same) });
   const headers = parsed(action.extra_headers);
   if (headers && typeof headers === 'object' && JSON.stringify(headers).includes('{{')) out.extra_headers = fillNode(headers, variables, put);
   return out;
@@ -99,6 +103,7 @@ export function placeNames(action) {
   };
   deep(parsed(action?.frame_chain), '', false);
   deep(parsed(action?.visual_check_data), '', true);
+  deep(gapSpec(action)?.other, '', true);
   deep(parsed(action?.extra_headers), '', false);
   return out;
 }
