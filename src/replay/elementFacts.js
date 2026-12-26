@@ -12,7 +12,8 @@
 //                                                          `of: 'resolved'`: an address compares as the browser reads
 //                                                          it, whole, as well as it is written
 //   { kind: 'state', name }                                enabled | disabled | checked | unchecked | visible | hidden | focused | notFocused | inView | notInView |
-//                                                        wholeInView (all of it is inside the window: desktop app 1.1.57, recorder 1.0.51)
+//                                                        wholeInView (all of it is inside the window: desktop app 1.1.57, recorder 1.0.51) |
+//                                                        scrolls | notScrolls (up and down, by a person: desktop app 1.1.59, recorder 1.0.53)
 //     (`native: true`, a check that came from code: enabled and disabled as HTML has them, not as aria says;
 //      `seen: true` on visible / hidden: as a person sees it, so what is transparent is hidden: `facts.seen`)
 //   { kind: 'count', selector, code?, op, value }          op: equals | gte | lte; elements matching `selector`, or,
@@ -41,7 +42,7 @@ export const ATTRIBUTE_OPS = ['equals', 'notEquals', 'contains', 'notContains', 
 export const SIZE_NAMES = ['width', 'height', 'x', 'y'];
 // A property by its name, or one step further into what holds others: dataset.id, validity.valid.
 export const PROPERTY_NAME = /^(?:[A-Za-z][A-Za-z0-9]{0,60}|(?:dataset|style|validity|files|options|selectedOptions|children|classList)\.[A-Za-z0-9_]{1,60})$/;
-export const STATE_NAMES = ['enabled', 'disabled', 'checked', 'unchecked', 'visible', 'hidden', 'focused', 'notFocused', 'inView', 'notInView', 'wholeInView', 'present', 'absent'];
+export const STATE_NAMES = ['enabled', 'disabled', 'checked', 'unchecked', 'visible', 'hidden', 'focused', 'notFocused', 'inView', 'notInView', 'wholeInView', 'scrolls', 'notScrolls', 'present', 'absent'];
 // "Is on the page, shown or hidden" (`present`): it was found, and its facts were read.
 // "Is not on the page at all" (`absent`): neither shown nor hidden, no such element. It is the one rule about an
 // element that is not there, so it stands alone in its check, and the engines look for the element with
@@ -208,8 +209,37 @@ export function readElementFacts(el, options) {
       properties[name] = v == null ? { value: null } : typeof v === 'object' || typeof v === 'function' ? { value: typeof v.length === 'number' ? `[${v.length}]` : 'there' } : { value: String(v).slice(0, 4000) };
     } catch (e) { properties[name] = { value: null }; }
   }
+  // Whether a person can scroll it up and down, when asked (`options.scroll`): there is more in it than fits, and it has a
+  // way to get there (a box that only cuts off has none; the page itself has one unless it is locked). When it does not,
+  // `near` says whether a box around it, or one inside it, does: often that one was meant.
+  let scroll = null;
+  if (options && options.scroll) {
+    try {
+      const y = (e) => e.ownerDocument.defaultView.getComputedStyle(e).overflowY;
+      // The window itself scrolls as its page says: by the page's own style, or by its body's when the page has none.
+      const whole = (d) => {
+        const own = y(d.documentElement), says = own !== 'visible' || !d.body ? own : y(d.body), page = d.scrollingElement || d.documentElement;
+        return { more: Math.round(page.scrollHeight - page.clientHeight), can: !/hidden|clip/.test(says) };
+      };
+      const doc = el.ownerDocument;
+      const read = (e) => {
+        // (a frame of another site cannot be measured: this throws, and that is said)
+        if (/^i?frame$/i.test(e.tagName)) return whole(e.contentDocument);
+        if (e === doc.documentElement || (e === doc.body && y(doc.documentElement) === 'visible')) return whole(doc);
+        return e.clientHeight === 0 ? { more: 0, can: false } : { more: Math.round(e.scrollHeight - e.clientHeight), can: /auto|scroll|overlay/.test(y(e)) };
+      };
+      const does = (e) => { try { const s = read(e); return s.can && s.more > 1; } catch (x) { return false; } };
+      scroll = read(el);
+      if (!(scroll.can && scroll.more > 1)) {
+        for (let e = el; e && !scroll.near;) { e = e.parentElement || (e.getRootNode && e.getRootNode().host) || null; if (!e || e === doc.body || e === doc.documentElement) break; if (does(e)) scroll.near = 'around'; }
+        const inside = scroll.near ? [] : [...Array.from(el.querySelectorAll('*')), ...(el.shadowRoot ? Array.from(el.shadowRoot.querySelectorAll('*')) : [])];
+        for (let i = 0; i < inside.length && i < 3000; i++) if (does(inside[i])) { scroll.near = 'inside'; break; }
+      }
+    } catch (e) { scroll = null; }
+  }
   const facts = { tag, classes, attributes, enabled, htmlDisabled, checked, visible, counts, text, content, value, raw, filled, resolved, valueKind, focused, styles, size, windowSize, outside, inView, properties };
   if (seen !== undefined) facts.seen = seen;
+  if (scroll) facts.scroll = scroll;
   if (options && options.exact) { facts.exactText = exactText; facts.exactContent = exactContent; }
   return facts;
 }
@@ -237,7 +267,7 @@ export function styleNamesOf(rules) {
 // Both, as the options readElementFacts takes.
 export function factOptionsOf(rules) {
   const names = [...new Set((rules || []).filter(r => r && r.kind === 'property' && PROPERTY_NAME.test(String(r.name))).map(r => r.name))];
-  return { countSelectors: countSelectorsOf(rules), styleNames: styleNamesOf(rules), ...(names.length ? { propertyNames: names } : {}), ...((rules || []).some(seenRule) ? { seen: true } : {}), ...((rules || []).some(exactRule) ? { exact: true } : {}) };
+  return { countSelectors: countSelectorsOf(rules), styleNames: styleNamesOf(rules), ...(names.length ? { propertyNames: names } : {}), ...((rules || []).some(seenRule) ? { seen: true } : {}), ...((rules || []).some(scrollRule) ? { scroll: true } : {}), ...((rules || []).some(exactRule) ? { exact: true } : {}) };
 }
 // A text compared letter for letter, spaces and line breaks as they are (`exact: true`): the text a
 // person sees (line breaks where the page breaks the line), or, with `of: 'content'`, the text the
@@ -254,6 +284,7 @@ function showExact(s) {
 }
 // "Is visible" / "is hidden" as a person sees it: what is transparent is hidden.
 export const seenRule = (r) => !!r && r.kind === 'state' && (r.name === 'visible' || r.name === 'hidden') && r.seen === true;
+export const scrollRule = (r) => !!r && r.kind === 'state' && (r.name === 'scrolls' || r.name === 'notScrolls');
 export const TRANSPARENT = 'it is on the page but cannot be seen: it is transparent';
 
 // Plain names for attributes a person reads; the technical name is shown beside it.
@@ -272,7 +303,7 @@ export function attributeValueLabel(name, value) {
   return String(value ?? '');
 }
 
-const STATE_WORDS = { enabled: 'can be clicked', disabled: 'cannot be clicked', checked: 'is ticked', unchecked: 'is not ticked', visible: 'is shown', hidden: 'is hidden', focused: 'has keyboard focus', notFocused: 'does not have keyboard focus', inView: 'can be seen without scrolling', notInView: 'cannot be seen without scrolling', wholeInView: 'fits wholly inside the window', present: 'is on the page (shown or hidden)', absent: 'is not on the page at all' };
+const STATE_WORDS = { enabled: 'can be clicked', disabled: 'cannot be clicked', checked: 'is ticked', unchecked: 'is not ticked', visible: 'is shown', hidden: 'is hidden', focused: 'has keyboard focus', notFocused: 'does not have keyboard focus', inView: 'can be seen without scrolling', notInView: 'cannot be seen without scrolling', wholeInView: 'fits wholly inside the window', scrolls: 'scrolls up and down', notScrolls: 'does not scroll up and down', present: 'is on the page (shown or hidden)', absent: 'is not on the page at all' };
 // "Its height is at most 50% of the window’s height": which side of the window a measure is set against, and its share.
 export const againstWindow = (r) => !!r && r.kind === 'size' && r.against === 'window';
 // "Its height is less than the height of “Cart panel”", "says the same as “Total”": set against another element (elementValues.js).
@@ -286,6 +317,11 @@ const windowPercent = (r) => (r.percent == null ? 100 : Number(r.percent));
 const windowShare = (r) => `${windowPercent(r) === 100 ? '' : `${windowPercent(r)}% of `}the window’s ${windowSide(r)}`;
 const px = (n) => Math.round(n * 100) / 100;
 const OTHER_SITE = 'it is in a frame of another site, so it could not be set against the window';
+// Why a thing does not scroll, in words.
+function whyNoScroll(s) {
+  const why = s.more > 1 ? `it does not: ${s.more} pixels of what is in it do not fit, but it has no way to scroll to them` : 'it does not: everything in it fits';
+  return `${why}${s.near ? `. The box ${s.near} it scrolls: check that one` : ''}`;
+}
 // How far a thing goes over the window's edges, in words, or null when all of it is inside (a part of a pixel is none).
 function overTheEdge(f) {
   const o = f.outside;
@@ -397,6 +433,12 @@ export function evaluateElementRule(rule, facts) {
       const over = f.visible === true ? overTheEdge(f) : 'it is hidden';
       return { passed: !over, actual: over || `it ${STATE_WORDS.wholeInView}` };
     }
+    if (scrollRule(r)) {
+      if (f.visible !== true) return { passed: false, actual: 'it is hidden' };
+      if (!f.scroll) return { passed: false, actual: 'it could not be measured' };
+      const does = f.scroll.can && f.scroll.more > 1;
+      return { passed: does === (r.name === 'scrolls'), actual: does ? `${f.scroll.more} more pixels can be scrolled to` : whyNoScroll(f.scroll) };
+    }
     const opposite = { enabled: 'disabled', disabled: 'enabled', checked: 'unchecked', unchecked: 'checked', visible: 'hidden', hidden: 'visible', focused: 'notFocused', notFocused: 'focused', inView: 'notInView', notInView: 'inView' };
     const passed = now(r.name);
     const actualName = passed ? r.name : (opposite[r.name] && now(opposite[r.name]) ? opposite[r.name] : null);
@@ -472,7 +514,7 @@ export function evaluateElementRules(rules, facts) {
 }
 
 // What a missed rule reads like, with what was there instead.
-const STATE_SHOULD = { enabled: 'be clickable', disabled: 'not be clickable', checked: 'be ticked', unchecked: 'not be ticked', visible: 'be shown', hidden: 'be hidden', focused: 'have keyboard focus', notFocused: 'not have keyboard focus', inView: 'be seen without scrolling', notInView: 'not be seen without scrolling', wholeInView: 'fit wholly inside the window', present: 'be on the page', absent: 'not be on the page at all' };
+const STATE_SHOULD = { enabled: 'be clickable', disabled: 'not be clickable', checked: 'be ticked', unchecked: 'not be ticked', visible: 'be shown', hidden: 'be hidden', focused: 'have keyboard focus', notFocused: 'not have keyboard focus', inView: 'be seen without scrolling', notInView: 'not be seen without scrolling', wholeInView: 'fit wholly inside the window', scrolls: 'scroll up and down', notScrolls: 'not scroll up and down', present: 'be on the page', absent: 'not be on the page at all' };
 // A rule that says in a person's words what it is about, written by the recorder beside the rule it
 // was made for (`says`, `saysFor`: stepWords.js saidRule). Of a star rating ("shows 3 of 5 stars":
 // the page keeps the rating in a style name or a spoken label) the failure says it in those words,

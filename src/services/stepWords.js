@@ -576,7 +576,7 @@ export function elementRuleWords(r = {}) {
   if (typeof r.says === 'string' && r.says.trim() && r.saysFor === ruleSignature(r)) return clip(r.says.trim(), 80);
   const label = (n) => { const m = { id: 'Id', href: 'Link', role: 'Role', title: 'Title', alt: 'Alt text', name: 'Name', type: 'Type', placeholder: 'Placeholder', value: 'Value', src: 'Image address', for: 'Label for', tabindex: 'Tab order' }[n]; if (m) return m; if (/^data-/.test(String(n))) return String(n); const b = String(n || '').replace(/^aria-/, '').replace(/[-_]+/g, ' ').trim(); return b ? b.charAt(0).toUpperCase() + b.slice(1) : String(n || ''); };
   const shown = (n, v) => (/^aria-/.test(String(n)) && (v === 'true' || v === 'false') ? (v === 'true' ? 'yes' : 'no') : String(v ?? ''));
-  const states = { enabled: 'can be clicked', disabled: 'cannot be clicked', checked: 'is ticked', unchecked: 'is not ticked', visible: 'is shown', hidden: 'is on the page but not shown', focused: 'has keyboard focus', notFocused: 'does not have keyboard focus', inView: 'can be seen without scrolling', notInView: 'cannot be seen without scrolling', wholeInView: 'fits wholly inside the window', present: 'is on the page (shown or hidden)', absent: 'is not on the page at all' };
+  const states = { enabled: 'can be clicked', disabled: 'cannot be clicked', checked: 'is ticked', unchecked: 'is not ticked', visible: 'is shown', hidden: 'is on the page but not shown', focused: 'has keyboard focus', notFocused: 'does not have keyboard focus', inView: 'can be seen without scrolling', notInView: 'cannot be seen without scrolling', wholeInView: 'fits wholly inside the window', scrolls: 'scrolls up and down', notScrolls: 'does not scroll up and down', present: 'is on the page (shown or hidden)', absent: 'is not on the page at all' };
   if (r.kind === 'class') return r.present === false ? `does not have class “${r.name}”` : `has class “${r.name}”`;
   if (r.kind === 'attribute') return r.op === 'exists' ? `has the attribute “${r.name}”` : r.op === 'notExists' ? `does not have the attribute “${r.name}”` : r.op === 'notEquals' ? `${label(r.name)} is not “${shown(r.name, r.value)}”` : r.op === 'notContains' ? `${label(r.name)} does not contain “${shown(r.name, r.value)}”` : r.op === 'matches' ? `${label(r.name)} matches the pattern ${shown(r.name, r.value)}` : `${label(r.name)} ${r.op === 'contains' ? 'contains' : 'is'} “${shown(r.name, r.value)}”`;
   // Against another element: "height is less than the height of “Cart panel”", "says the same as “Total”".
@@ -882,6 +882,9 @@ export function elementHasSentence(spec, { all = false } = {}) {
   // Its own words are all the check is about, and it sits in nothing that names it: "the
   // page shows the heading “Thank you for your order!”".
   if (target !== named && rules.length === 1 && /^the [^“”]+$/.test(target)) return `the page shows ${target} “${clip(String(rules[0].value).replace(/\s+/g, ' ').trim(), 60)}”`;
+  // "the height of the panel is less than …": one size alone is said the way a person says it.
+  const measure = rules.length === 1 && rules[0].kind === 'size' && rules[0].says == null ? SIZE_WORDS[rules[0].name] : null;
+  if (measure) return `the ${measure} of ${target}${elementRuleWords(rules[0]).slice(measure.length)}`;
   const join = (r, i) => `${i > 0 ? '' : r.kind === 'count' ? ': ' : ' '}${elementRuleWords(r)}`;
   if (!all && rules.length > 3) return `${target}${join(rules[0], 0)}, ${elementRuleWords(rules[1])} and ${rules.length - 2} more rules`;
   const words = rules.map((r, i) => (i === 0 ? join(r, 0) : elementRuleWords(r)));
