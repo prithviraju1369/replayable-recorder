@@ -2,6 +2,8 @@
 // were not run. Pure, shared by the service worker (BrowserRunner) and the content script.
 
 export const STOPPED_REASON = 'You stopped the run';
+// Stopped on the platform while it ran here: on the run's page, or with its batch, by whoever did.
+export const STOPPED_THERE = 'The run was stopped in Replayable';
 export const STOPPED_STEP_MESSAGE = 'You stopped the run while this step was running.';
 export const NOT_RUN_MESSAGE = 'Not run: you stopped the run before this step.';
 
@@ -20,7 +22,7 @@ export function replayDoneText({ failed = false, failedStep = null, error = null
   const where = Number.isFinite(failedStep) && failedStep > 0 ? ` at step ${failedStep}` : '';
   // The person pressed Stop: that is said as what they did, not as a failed test (the
   // run is kept as failed on the dashboard, where the steps that were not run are listed).
-  if (stopped) return `You stopped the run${where}. The steps after it were not run.`;
+  if (stopped) return `${error === STOPPED_THERE ? STOPPED_THERE : 'You stopped the run'}${where}. The steps after it were not run.`;
   const why = error ? `: ${String(error).replace(/[.\s]+$/, '')}` : '';
   return `Test failed${where}${why}. The results are in the dashboard.`;
 }

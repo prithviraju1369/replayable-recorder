@@ -113,7 +113,7 @@ test('start: opens the replay page in a new window when asked, a tab otherwise',
 import { ACTING_KEY, navigationSettleFor } from './BrowserRunner.js';
 import { DIALOG_STORAGE_PREFIX } from './dialogs.js';
 
-const FAST = { settle: 5, clickNavigation: 40, lightNavigation: 20, captureGap: 0, step: 1500, assert: 400, waitForUrl: 400, dialog: 200, newTab: 200, contentScript: 500, downloadSettle: 40 };
+const FAST = { settle: 5, clickNavigation: 40, lightNavigation: 20, captureGap: 0, step: 1500, assert: 400, waitForUrl: 400, dialog: 200, newTab: 200, contentScript: 500, downloadSettle: 40, stillWanted: 25 };
 // `page(message, env)` plays the content script: returns the answer or throws like a closed channel.
 async function run(actions, { page = async () => ({ ok: true, selectorUsed: null }), tabUrl = 'https://app.test/', setup = () => {}, allowedHosts = undefined, expectStartError = false, apiFetch = undefined } = {}) {
   const store = { backendUrl: 'http://backend', backendApiKey: 'k' };
@@ -151,6 +151,11 @@ async function run(actions, { page = async () => ({ ok: true, selectorUsed: null
     getNetworkLog: () => [], isRecording: () => false, captureScreenshot: async () => null,
     backendFetch: async ({ url, method, body }) => {
       if (url.endsWith('/run')) return { ok: true, status: 201, text: JSON.stringify({ ok: true, run: { id: 'r1' }, job: { runId: 'r1', projectId: 'p1', actions } }) };
+      const no = (status, code) => ({ ok: false, status, text: JSON.stringify({ ok: false, code, error: code }) });
+      // Stop pressed here: a server that knows it (`stopHere`), or one that does not (404, the default).
+      if (url.endsWith('/stop')) { (env.stops ||= []).push(env.results.length); if (!env.stopHere) return no(404, 'NOT_FOUND'); env.stoppedThere = true; return { ok: true, status: 200, text: '{"ok":true,"stopped":1,"already":false}' }; }
+      if (url.endsWith('/runs/r1')) return { ok: true, status: 200, text: JSON.stringify({ ok: true, run: { id: 'r1', stopped_at: env.stoppedThere ? '2026-12-27T10:00:00Z' : null } }) };
+      if (env.stoppedThere && /\/(results|status)$/.test(url)) { env.refused = (env.refused || 0) + 1; return no(409, 'RUN_STOPPED'); }
       if (url.endsWith('/results')) env.results.push(JSON.parse(body).result);
       if (url.endsWith('/status') && method === 'PUT') env.statuses.push(JSON.parse(body).status);
       return { ok: true, status: 200, text: '{"ok":true}' };
@@ -455,6 +460,34 @@ test('Stop during a long wait ends the run without sitting the wait out', async 
   assert.deepEqual(summary(env), ['1:failed', '2:skipped']);
   assert.deepEqual(env.sent, []);
   assert.equal(env.outcome.stopped, true);
+});
+
+test('Stop here, on a platform that knows it: one request ends the run, nothing more is sent', async () => {
+  seq = 0;
+  const env = await run([
+    ...Array.from({ length: 32 }, () => step({ action_type: 'click', locator_value_1: '#a' })),
+  ], { setup: (e) => { e.stopHere = true; }, page: async (m, e) => {
+    if (m.action.sequence === 1) return { ok: true, selectorUsed: null };
+    setTimeout(() => e.runner.stop(), 10);
+    return new Promise(() => {});                  // step 2 hangs
+  } });
+  assert.deepEqual(summary(env), ['1:passed']);
+  assert.deepEqual([env.stops.length, env.refused ?? 0, env.statuses], [1, 0, ['running']]);
+  assert.deepEqual([env.outcome.stopped, env.outcome.error], [true, 'You stopped the run']);
+  assert.equal(env.told.length, 1);
+});
+
+test('stopped on the platform: the run here ends, also in the middle of a long step, and says where it was stopped', async () => {
+  seq = 0;
+  const started = Date.now();
+  const env = await run([step({ action_type: 'wait', value: '4000' }), step({ action_type: 'click', locator_value_1: '#a' })], { setup: (e) => { setTimeout(() => { e.stoppedThere = true; }, 30); } });
+  assert.ok(Date.now() - started < 2000, 'did not wait the four seconds');
+  assert.deepEqual([env.outcome.stopped, env.outcome.error, env.stops, env.refused ?? 0], [true, 'The run was stopped in Replayable', undefined, 0]);
+  assert.deepEqual([env.sent.length, env.told.length, env.runner.isReplaying()], [0, 1, false]);
+  // Between two steps, before it was asked: the refused result says it.
+  seq = 0;
+  const next = await run([step({ action_type: 'click', locator_value_1: '#a' }), step({ action_type: 'click', locator_value_1: '#b' })], { page: async (m, e) => { e.stoppedThere = true; return { ok: true, selectorUsed: null }; } });
+  assert.deepEqual([next.sent.length, next.outcome.stopped, next.outcome.error], [1, true, 'The run was stopped in Replayable']);
 });
 
 test('stop with no run in progress does nothing', () => {

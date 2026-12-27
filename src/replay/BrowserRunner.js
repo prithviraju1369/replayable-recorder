@@ -25,7 +25,7 @@ import { parsePageSpec, judgePage, pageFailureMessage } from './valueCompare.js'
 import { parseListSpec, listPageLimit, LIST_PAGE_WAIT_MS } from './listCheck.js';
 import { urlPatternOf, pathMatchesPattern, waitForUrlMessage, WAIT_FOR_URL_TIMEOUT_MS } from './urlPattern.js';
 import { SLOW_STEP_MS, normalizeSpeed, pausesAfter } from './replaySpeed.js';
-import { STOPPED_REASON, STOPPED_STEP_MESSAGE, NOT_RUN_MESSAGE } from './replayMessages.js';
+import { STOPPED_REASON, STOPPED_THERE, STOPPED_STEP_MESSAGE, NOT_RUN_MESSAGE } from './replayMessages.js';
 import { onlyIfShown, notShownResult } from './onlyIfShown.js';
 import { isTurnedOff, turnedOffMessage, TURNED_OFF_DETAILS, withoutTurnedOff } from './turnedOff.js';
 import { frameChainOf, pickFrameByUrl, frameNotFoundMessage, FRAME_TIMEOUT_MS, FRAME_URL_GRACE_MS } from './frameMatch.js';
@@ -38,6 +38,8 @@ const SETTLE_MS = 1000;           // like the runner's 1 s networkidle wait afte
 const CLICK_NAVIGATION_WAIT_MS = 3000;
 const MAX_SCREENSHOT_WIDTH = 1280;
 const KEEPALIVE_MS = 20_000;
+// How often a run here asks whether somebody stopped it on the platform (the next step's result says it too).
+const STILL_WANTED_MS = 5_000;
 const MIN_CAPTURE_GAP_MS = 600;
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 
@@ -95,7 +97,7 @@ export function createBrowserRunner(deps) {
   const T = {
     settle: SETTLE_MS, clickNavigation: CLICK_NAVIGATION_WAIT_MS, lightNavigation: LIGHT_NAVIGATION_WATCH_MS, captureGap: MIN_CAPTURE_GAP_MS,
     step: STEP_TIMEOUT_MS, frame: FRAME_TIMEOUT_MS, frameUrlGrace: FRAME_URL_GRACE_MS, assert: ASSERT_TIMEOUT_MS, waitForUrl: WAIT_FOR_URL_TIMEOUT_MS, dialog: DIALOG_WAIT_MS, newTab: NEW_TAB_WAIT_MS, contentScript: CONTENT_SCRIPT_TIMEOUT_MS,
-    slowStep: SLOW_STEP_MS, pausedRepeat: 1500,
+    slowStep: SLOW_STEP_MS, pausedRepeat: 1500, stillWanted: STILL_WANTED_MS,
     ...timeouts,
   };
   let current = null;          // { runId, tabId, sessionId, total, index, startedAt }
@@ -110,6 +112,21 @@ export function createBrowserRunner(deps) {
   // not after every step left has been reported to the platform: with a long test that
   // took many seconds, and the bar said "Stopping the test…" all that time (owner, 2026-12-18).
   let doneTold = false;
+  // The platform has the run as stopped (services/stopService.js there): it takes nothing more of it, so
+  // nothing more is sent. `stopWords`: who stopped it, as the page says it.
+  let endedThere = false;
+  let stopWords = STOPPED_REASON;
+  function stoppedThere() {
+    endedThere = true;
+    if (!stopRequested) stopWords = STOPPED_THERE;
+    stop();
+  }
+  // Stop pressed here: the platform is told in one request. One from before that, or a key that may not
+  // (a stop is a person's), says no: then every step left is reported as not run, as before.
+  async function endThere(runId) {
+    if (endedThere) return;
+    try { const r = await api(`/api/runs/${runId}/stop`, { method: 'POST' }); if (typeof r.stopped === 'number') endedThere = true; } catch { /* reported step by step */ }
+  }
   const NOT_RUN_AT_ONCE = 4;   // "not run" results sent at a time
   let stopRequested = false;
   let stopWaiters = [];
@@ -640,8 +657,10 @@ export function createBrowserRunner(deps) {
   let inBlocks = new Map();
   let conditions = {};          // whether each `condition` step of this run held, by its key
   async function report(runId, result) {
+    if (endedThere) return;
     const from = fromTests.get(result?.sequence), round = inBlocks.get(result?.sequence);
-    await api(`/api/runs/${runId}/results`, { method: 'PUT', body: { result: from || round ? { ...result, ...(from ? { fromTest: from } : {}), ...(round ? { inBlock: round } : {}) } : result } });
+    try { await api(`/api/runs/${runId}/results`, { method: 'PUT', body: { result: from || round ? { ...result, ...(from ? { fromTest: from } : {}), ...(round ? { inBlock: round } : {}) } : result } }); }
+    catch (err) { if (err.code !== 'RUN_STOPPED') throw err; stoppedThere(); }
   }
 
   // Chrome allows two captureVisibleTab calls per second; assertion steps can finish
@@ -696,7 +715,7 @@ export function createBrowserRunner(deps) {
     // Stop took effect: the page says so now. The steps left are reported after it.
     const tellStopped = async () => {
       if (doneTold) return;
-      const told = tabs.sendMessage(tabId, { type: 'REPLAY_DONE', failed: true, failedStep, error: STOPPED_REASON, stopped: true, total: actions.length })
+      const told = tabs.sendMessage(tabId, { type: 'REPLAY_DONE', failed: true, failedStep, error: stopWords, stopped: true, total: actions.length })
         .then(() => { doneTold = true; }).catch(() => { /* the page is loading: it is told when the run is closed */ });
       await Promise.race([told, sleep(500)]);
     };
@@ -838,8 +857,9 @@ export function createBrowserRunner(deps) {
         if (err === STOP || err.stopRun) {
           // Abandoned mid-step: it may or may not have acted, so it is not a pass.
           hasFailure = true;
-          if (failedStep == null) { failedStep = i + 1; failedError = STOPPED_REASON; }
+          if (failedStep == null) { failedStep = i + 1; failedError = stopWords; }
           await tellStopped();
+          await endThere(runId);
           await report(runId, { actionId: action.id, sequence: action.sequence, status: 'failed', errorMessage: STOPPED_STEP_MESSAGE, selectorUsed: null, executionTimeMs: Date.now() - startTime });
           stoppedAt = i + 1;
           break;
@@ -873,20 +893,26 @@ export function createBrowserRunner(deps) {
     if (stopped) {
       // Every step has exactly one result: the ones never reached say so.
       hasFailure = true;
-      if (failedStep == null) { failedStep = Math.min(stoppedAt + 1, actions.length); failedError = STOPPED_REASON; }
+      if (failedStep == null) { failedStep = Math.min(stoppedAt + 1, actions.length); failedError = stopWords; }
       await tellStopped();
+      await endThere(runId);
       // A few at a time: one after the other, a long test kept the run open for many seconds.
       let next = stoppedAt;
       const send = async () => {
-        while (next < actions.length) {
+        while (next < actions.length && !endedThere) {
           const a = actions[next++];
           try { await report(runId, { actionId: a.id, sequence: a.sequence, status: 'skipped', errorMessage: NOT_RUN_MESSAGE, selectorUsed: null, executionTimeMs: 0 }); } catch { /* the run is failed below either way */ }
         }
       };
       await Promise.all(Array.from({ length: Math.min(NOT_RUN_AT_ONCE, actions.length - stoppedAt) }, send));
     }
-    await api(`/api/runs/${runId}/status`, { method: 'PUT', body: { status: hasFailure ? 'failed' : 'completed' } });
-    return { failed: hasFailure, ...(hasFailure ? { failedStep, error: stopped ? STOPPED_REASON : failedError } : {}), ...(stopped ? { stopped: true } : {}) };
+    if (!endedThere) {
+      try { await api(`/api/runs/${runId}/status`, { method: 'PUT', body: { status: hasFailure ? 'failed' : 'completed' } }); }
+      catch (err) { if (err.code !== 'RUN_STOPPED') throw err; stoppedThere(); }
+    }
+    // Stopped there while its last step was reported: over, and not a pass.
+    if (endedThere && !stopped) return { failed: true, failedStep: failedStep ?? actions.length, error: stopWords, stopped: true };
+    return { failed: hasFailure, ...(hasFailure ? { failedStep, error: stopped ? stopWords : failedError } : {}), ...(stopped ? { stopped: true } : {}) };
   }
 
   // "Make the window W × H" in the person's own browser: the window is resized until the
@@ -984,7 +1010,7 @@ export function createBrowserRunner(deps) {
   // `row`: a row of the test's data, 'none' (as recorded), or null: the server decides, as in the cloud.
   async function start({ sessionId, environmentId = null, row = null, openResults = false, dashboardUrl = null, newWindow = false, allowedHosts = null, speed = 'normal' }) {
     if (current) throw new Error('A test is already running in this browser');
-    stopRequested = false; stopWaiters = []; nextWaiter = null; doneTold = false;
+    stopRequested = false; stopWaiters = []; nextWaiter = null; doneTold = false; endedThere = false; stopWords = STOPPED_REASON;
     speed = normalizeSpeed(speed);
     if (isRecording && isRecording()) throw new Error('Stop the recording before running a test');
     const { run, job } = await api(`/api/sessions/${sessionId}/run`, { method: 'POST', body: { execution: 'browser', environmentId: environmentId || undefined, ...(row === 'none' ? { datasets: [] } : row ? { rows: [row] } : {}), triggeredBy: 'extension', recorder: recorderVersion() || undefined, timezone: browserTimezone() || undefined } });
@@ -1006,6 +1032,7 @@ export function createBrowserRunner(deps) {
     conditions = {};
     await persist();
     const keepalive = setInterval(() => storage.get(STORAGE_KEY).catch(() => {}), KEEPALIVE_MS);
+    const stillWanted = setInterval(() => { if (!stopRequested) api(`/api/runs/${run.id}`).then(d => { if (d.run?.stopped_at && current?.runId === run.id) stoppedThere(); }).catch(() => { /* asked again */ }); }, T.stillWanted);
     tabs.onCreated?.addListener(onTabCreated);
     tabs.onRemoved?.addListener(onTabRemoved);
     (async () => {
@@ -1016,12 +1043,13 @@ export function createBrowserRunner(deps) {
         await primeDesigns(job);
         outcome = await execute(job, tab.id, speed);
       } catch (err) {
+        if (err.code === 'RUN_STOPPED') { stoppedThere(); outcome = { failed: true, stopped: true, error: stopWords, failedStep: current?.index || null }; return; }
         console.error('[QA-SW] browser run failed:', err);
         try { await report(run.id, { actionId: job.actions[Math.max(0, (current?.index || 1) - 1)]?.id, sequence: job.actions[Math.max(0, (current?.index || 1) - 1)]?.sequence, status: 'failed', errorMessage: err.message, executionTimeMs: 0 }); } catch { /* best effort */ }
         try { await api(`/api/runs/${run.id}/status`, { method: 'PUT', body: { status: 'failed' } }); } catch { /* best effort */ }
         outcome = { failed: true, error: err.message, failedStep: current?.index || null };
       } finally {
-        clearInterval(keepalive);
+        clearInterval(keepalive); clearInterval(stillWanted);
         await restoreWindow();
         tabs.onCreated?.removeListener(onTabCreated);
         tabs.onRemoved?.removeListener(onTabRemoved);
