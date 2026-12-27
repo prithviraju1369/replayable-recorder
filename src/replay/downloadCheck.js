@@ -20,7 +20,7 @@
 //   browser sees that a download started and its name, nothing more): a rule about them is
 //   NOT CHECKED there, said as a warning, never passed silently.
 //   text `null`: the file is not text (a picture, a PDF, a zip) or too large to read.
-import { compareValue, opWords, opShould, clipText, execPattern, PATTERN_TEXT_MAX } from './valueCompare.js';
+import { emptiedReason, compareValue, opWords, opShould, clipText, execPattern, PATTERN_TEXT_MAX } from './valueCompare.js';
 
 export const DOWNLOAD_TIMEOUT_MS = 15000;
 export const DOWNLOAD_MAX_BYTES = 20 * 1024 * 1024;   // read at most this much of a file
@@ -39,6 +39,7 @@ export function parseDownloadSpec(value) {
   if (typeof spec !== 'object' || Array.isArray(spec)) throw new Error('This download step does not say what to check');
   const rules = Array.isArray(spec.rules) ? spec.rules : [];
   for (const r of rules) {
+    if (r && r.kind !== 'size' && emptiedReason({ ...r, op: 'contains' })) throw new Error(`This download step has a rule that cannot be judged: ${emptiedReason({ ...r, op: 'contains' })}`);
     const ok = r && (
       (r.kind === 'name' && NAME_OPS.includes(r.op) && String(r.value == null ? '' : r.value).trim() !== '')
       || (r.kind === 'size' && (r.op === 'notEmpty' || (r.op === 'atLeast' && Number.isFinite(Number(r.bytes)) && Number(r.bytes) > 0)))

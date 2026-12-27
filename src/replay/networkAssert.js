@@ -3,7 +3,8 @@
 // occurrence, candidate pre-filter, failure messages) so a check gives the same verdict
 // here as on a worker. The per-rule vocabulary comes from networkChecks.js, which the
 // network panel's builder also uses, so the live preview and the run agree.
-import { resolveSubject, applyOp, asText, globToRegex, compareCount } from '../services/networkChecks.js';
+import { resolveSubject, evaluateSpec, globToRegex } from '../services/networkChecks.js';
+import { compareCount, countProblem, addressProblem, everyCall, unanswered, unreadWarning } from './networkRules.js';
 import { withOtherSiteNote } from './otherSite.js';
 
 export { globToRegex };
@@ -49,49 +50,7 @@ export function stepWindowFor(assertionSequence, timeline, spec) {
   return { startTs: anchor.startTs, endTs: null, ...info };
 }
 
-// Older recordings used `jsonpath` on a body check and `headerName` on a header check.
-function normalizeCheck(raw) {
-  const check = { ...raw };
-  if (check.jsonpath && !check.path) check.path = check.jsonpath;
-  if (check.headerName && !check.name) check.name = check.headerName;
-  return check;
-}
-
-function evaluateCheck(raw, event) {
-  const check = normalizeCheck(raw);
-  const { field, op, value, path } = check;
-  const name = check.name;
-  // A `warnOnly` rule reports a miss as a warning instead of failing the step.
-  const soften = (r) => (!r.passed && check.warnOnly ? { ...r, passed: true, warned: true } : r);
-  try {
-    const subject = resolveSubject(check, event);
-    const negative = ['notExists', 'isEmpty', 'notEquals', 'notContains'].includes(op);
-    if (subject.message && !negative) return soften({ passed: false, field, op, path, name, expected: value, actual: undefined, message: subject.message });
-    const { passed, message } = applyOp(op, subject, value);
-    const actual = subject.found ? asText(subject.actual) : undefined;
-    return soften({ passed, field, op, path, name, expected: value, actual, ...(message ? { message } : {}) });
-  } catch (err) {
-    return soften({ passed: false, field, op, path, name, expected: value, actual: undefined, message: err.message });
-  }
-}
-
-export function evaluateSpec(spec, event) {
-  if (Array.isArray(spec.checks) && spec.checks.length > 0) return spec.checks.map(c => evaluateCheck(c, event));
-  const results = [];
-  if (spec.expectedStatus != null) {
-    const actual = String(event.status ?? '');
-    results.push({ passed: actual === String(spec.expectedStatus), field: 'status', op: 'equals', expected: String(spec.expectedStatus), actual });
-  }
-  if (spec.requestBodyContains) {
-    const actual = event.requestBody ?? '';
-    results.push({ passed: actual.includes(spec.requestBodyContains), field: 'requestBody', op: 'contains', expected: spec.requestBodyContains, actual });
-  }
-  if (spec.responseBodyContains) {
-    const actual = event.responseBody ?? '';
-    results.push({ passed: actual.includes(spec.responseBodyContains), field: 'responseBody', op: 'contains', expected: spec.responseBodyContains, actual });
-  }
-  return results;
-}
+export { evaluateSpec };
 
 export function describeCandidate(c, checkResults) {
   return {
@@ -123,6 +82,8 @@ export function parseSpec(value) {
   try { return JSON.parse(value); } catch { throw new Error('The settings of this check cannot be read (its value is not valid JSON)'); }
 }
 
+// The page's own answer was read to its end (networkInterceptorCore.js); a row without that is only known by its address.
+const readWhole = (e) => e._rich === true && Number(e.status) > 0 && !e.responseBodyStreaming && !e.responseBodyTruncated;
 const trim = (s, n) => (String(s).length <= n ? String(s) : String(s).slice(0, n) + '…');
 // A request is placed by when it STARTED: the interceptor's timeStamp, or the start the
 // service worker saw for a webRequest-only row (its `ts` is the completion time).
@@ -134,6 +95,7 @@ function fail(message, details, final = false) { return Object.assign(new Error(
 
 // One evaluation pass. Throws (with `details` for the dashboard) when the check fails.
 export function evaluateNetworkRequestOnce(spec, sequence, networkLog, timeline) {
+  if (addressProblem(spec)) throw fail(addressProblem(spec), { kind: 'network', urlPattern: '', candidates: [] }, true);
   const win = stepWindowFor(sequence, timeline, spec);
   const inWindow = (networkLog || []).filter(e => tsOf(e) >= win.startTs && (win.endTs == null || tsOf(e) <= win.endTs));
   const urlRegex = globToRegex(spec.urlPattern);
@@ -142,6 +104,7 @@ export function evaluateNetworkRequestOnce(spec, sequence, networkLog, timeline)
   // many is final.
   if (spec.expectedCalls && typeof spec.expectedCalls === 'object') {
     const { op = 'equals', value } = spec.expectedCalls;
+    if (countProblem(spec.expectedCalls)) throw fail(countProblem(spec.expectedCalls), { kind: 'network', urlPattern: spec.urlPattern, callCount: candidates.length, candidates: candidates.map(c => describeCandidate(c, null)) }, true);
     if (!compareCount(op, candidates.length, value)) {
       const tooMany = candidates.length > Number(value);
       throw fail(`Expected ${op === 'gte' ? 'at least' : op === 'lte' ? 'at most' : 'exactly'} ${value} call(s) to network:${spec.urlPattern}, saw ${candidates.length}`,
@@ -167,6 +130,10 @@ export function evaluateNetworkRequestOnce(spec, sequence, networkLog, timeline)
   const needsRequestBody = checksArr.some(c => c.field === 'requestBody') || spec.requestBodyContains != null;
   const needsStatus = checksArr.some(c => c.field === 'status') || spec.expectedStatus != null;
   let checkable = ordered.filter(c => !(needsStatus && c.status == null) && !(needsResponseBody && c.responseBody == null) && !(needsRequestBody && c.requestBody == null));
+  // "Every call" is every call (networkRules.js everyCall).
+  const needs = { status: needsStatus, response: needsResponseBody, request: needsRequestBody };
+  const every = spec.occurrence === 'all' ? everyCall(ordered, needs, readWhole) : null;
+  if (every) checkable = every.calls;
   if (spec.method === 'WS' && spec.direction) checkable = checkable.filter(c => c.direction === spec.direction);
   if (checkable.length === 0) checkable = ordered;
 
@@ -176,12 +143,12 @@ export function evaluateNetworkRequestOnce(spec, sequence, networkLog, timeline)
     const failures = [];
     let last;
     checkable.forEach((c, i) => {
-      const results = evaluateSpec(spec, c); last = results;
-      if (!results.every(r => r.passed)) failures.push(`  call ${i + 1} (${c.method} ${c.status ?? 'no-status'} ${trim(c.url, 60)}): ${describeFails(results).join('; ')}`);
+      const results = evaluateSpec(spec, c), silent = unanswered(c, needs) || (c.error ? `the request failed: ${c.error}` : null); last = results;
+      if (!results.every(r => r.passed) || unanswered(c, needs)) failures.push(`  call ${i + 1} (${c.method} ${c.status ?? 'no-status'} ${trim(c.url, 60)}): ${[...describeFails(results), ...(silent ? [silent] : [])].join('; ')}`);
     });
     if (failures.length) throw fail(`Network assertion (all) failed for ${spec.urlPattern} — ${failures.length}/${checkable.length} call(s) did not pass:\n${failures.join('\n')}`, { kind: 'network', urlPattern: spec.urlPattern, candidates: checkable.map(c => describeCandidate(c, evaluateSpec(spec, c))) });
     const allResults = checkable.map(c => evaluateSpec(spec, c));
-    const warnings = allResults.flatMap(r => collectWarnings(spec, r, null, null));
+    const warnings = [...allResults.flatMap(r => collectWarnings(spec, r, null, null)), ...(every.unread.length && checkable !== ordered ? [unreadWarning(every.unread.length)] : [])];
     return { selectorUsed: `network:${spec.urlPattern}`, ...(warnings.length ? { warned: true } : {}), visualComparison: { kind: 'network', checkResults: last, passed: true, allMode: true, count: checkable.length, matched: checkable.map((c, i) => describeCandidate(c, allResults[i])), ...(warnings.length ? { warnings } : {}) } };
   }
   let lastResults;
@@ -204,8 +171,9 @@ export function rememberFromCall(spec, call) {
   const remembered = {};
   for (const r of list) {
     const subject = resolveSubject({ field: r.field || 'responseBody', path: r.path, name: r.headerName }, call);
-    const value = subject?.actual;
-    if (!subject?.found || value == null || value === '') {
+    // A field that is there and holds the empty text is kept as that; a long whole number with every digit.
+    const value = typeof subject?.exact === 'bigint' ? subject.exact : subject?.actual;
+    if (!subject?.found || value == null || (value === '' && !r.path && /Body$/.test(String(r.field || 'responseBody')))) {
       throw fail(`Nothing to remember as ${r.name}: the call to network:${spec.urlPattern} has no ${r.field || 'responseBody'}${r.path ? ` ${r.path}` : r.headerName ? ` “${r.headerName}”` : ''}`, { kind: 'network', urlPattern: spec.urlPattern, candidates: [describeCandidate(call, null)] }, true);
     }
     remembered[r.name] = typeof value === 'object' ? JSON.stringify(value) : String(value);
@@ -228,6 +196,7 @@ export async function assertNetworkRequest(action, { getNetworkLog, timeline, po
 
 export async function assertNetworkNotCalled(action, { getNetworkLog, timeline, graceMs, sleep = (ms) => new Promise(r => setTimeout(r, ms)) }) {
   const spec = parseSpec(action.value);
+  if (addressProblem(spec)) throw fail(addressProblem(spec), { kind: 'network', urlPattern: '', notCalled: true, candidates: [] });
   const grace = graceMs ?? (Number.isFinite(spec.graceMs) ? spec.graceMs : NETWORK_NOT_CALLED_GRACE_MS);
   if (grace > 0) await sleep(grace);
   const win = stepWindowFor(action.sequence, timeline, spec);

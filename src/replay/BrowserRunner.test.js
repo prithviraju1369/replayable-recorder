@@ -142,7 +142,10 @@ async function run(actions, { page = async () => ({ ok: true, selectorUsed: null
     onCreated: { addListener: (fn) => { env.listeners.created = fn; }, removeListener: () => {} },
     onRemoved: { addListener: (fn) => { env.listeners.removed = fn; }, removeListener: () => {} },
   };
-  const scripting = { executeScript: async (o) => { env.injected.push({ tabId: o.target.tabId, world: o.world, answers: o.args[0], slot: o.args[1] }); await env.onInject?.(o, env); } };
+  const scripting = { executeScript: async (o) => {
+    // A move in the history, asked of the page: with nowhere to go nothing happens and nothing is said.
+    if (typeof o.args?.[0] === 'boolean') { if (env.noScript) throw new Error('Cannot access contents of the page'); (env.byPage ||= []).push(o.args[0] ? 'forward' : 'back'); await (o.args[0] ? tabs.goForward() : tabs.goBack()).catch(() => {}); return; }
+    env.injected.push({ tabId: o.target.tabId, world: o.world, answers: o.args[0], slot: o.args[1] }); await env.onInject?.(o, env); } };
   let finished; const done = new Promise(r => { finished = r; });
   setup(env);
   const runner = createBrowserRunner({
@@ -715,6 +718,12 @@ test('back and forward in the history; nothing to go to fails the step', async (
   const env = await run([step({ action_type: 'history', value: 'back' }), step({ action_type: 'history', value: 'forward' }), step({ action_type: 'history', value: 'forward' })], { tabUrl: 'https://app.test/two', setup: (e) => { e.back = ['https://app.test/one']; } });
   assert.deepEqual(summary(env), ['1:passed', '2:passed', '3:failed']);
   assert.match(env.results[2].errorMessage, /no page to go forward to/);
+  assert.deepEqual(env.byPage, ['back', 'forward', 'forward'], 'by the page: Chrome\'s own Back passes by pages nobody clicked on');
+});
+test('on a page no script may run on, Chrome\'s own Back is used', async () => {
+  seq = 0;
+  const env = await run([step({ action_type: 'history', value: 'back' })], { tabUrl: 'https://app.test/two', setup: (e) => { e.back = ['https://app.test/one']; e.noScript = true; } });
+  assert.deepEqual([summary(env), env.byPage], [['1:passed'], undefined]);
 });
 
 test('the open page is loaded again without naming its address', async () => {
@@ -722,4 +731,21 @@ test('the open page is loaded again without naming its address', async () => {
   const env = await run([step({ action_type: 'history', value: 'reload' })], { tabUrl: 'https://app.test/two' });
   assert.deepEqual(summary(env), ['1:passed']);
   assert.deepEqual(env.loads, ['reload https://app.test/two']);
+});
+
+test('a dialog is answered with what the run remembered until then (review of 2026-12-28, E11)', async () => {
+  seq = 0;
+  const env = await run([
+    step({ action_type: 'remember', locator_value_1: '#h', value: JSON.stringify({ name: 'WHO', from: 'text' }) }),
+    step({ action_type: 'click', locator_value_1: '#ask' }),
+    step({ action_type: 'dialog', value: JSON.stringify({ type: 'prompt', accepted: true, promptText: '{{WHO}}', message: 'Your name?' }) }),
+  ], {
+    page: async (m, e) => {
+      if (m.action.action_type === 'remember') return { ok: true, selectorUsed: '#h', remembered: { WHO: 'Ada' } };
+      e.store[`${DIALOG_STORAGE_PREFIX}${e.injected.at(-1).slot}`] = [{ type: 'prompt', message: 'Your name?', accepted: true, armed: true, promptText: 'Ada' }];
+      return { ok: true, selectorUsed: '#ask' };
+    },
+  });
+  assert.deepEqual(summary(env), ['1:passed', '2:passed', '3:passed']);
+  assert.deepEqual(env.injected.at(-1).answers.map(a => a.promptText), ['Ada']);
 });

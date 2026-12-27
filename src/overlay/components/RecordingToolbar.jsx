@@ -150,7 +150,7 @@ export default function RecordingToolbar({
       </ToolBtn>
 
       {onUndo && (
-        <ToolBtn icon onClick={onUndo} disabled={!canUndo} label={canUndo ? 'Undo the last step' : 'Nothing to undo yet'}>
+        <ToolBtn icon onClick={onUndo} disabled={!canUndo} label={canUndo ? 'Undo the last step' : 'Nothing to undo on this page'}>
           <Icon name="undo" />
         </ToolBtn>
       )}

@@ -86,6 +86,7 @@ const rehydrated = new Promise((resolve) => {
     else if (swRecordingState?.isRecording) {
       state.isRecording = swRecordingState.isRecording;
       state.isPaused = swRecordingState.isPaused ?? false;
+      state.pausedUrl = swRecordingState.pausedUrl ?? null;
       state.tabId = swRecordingState.tabId ?? null;
       state.actionCount = swRecordingState.actionCount ?? 0;
       state.stepCount = swRecordingState.stepCount ?? swRecordingState.actionCount ?? 0;
@@ -104,7 +105,7 @@ const rehydrated = new Promise((resolve) => {
 
 function persistRecordingState() {
   chrome.storage.local.set({
-    swRecordingState: { isRecording: state.isRecording, starting: !!state.starting, isPaused: state.isPaused, tabId: state.tabId, actionCount: state.actionCount || 0, stepCount: state.stepCount || 0, capturedHeaders: state.capturedHeaders || {}, navigation: state.navigation || null, lastInteractionAt: state.lastInteractionAt || null, tabs: state.tabs || [], pendingTabSteps: state.pendingTabSteps || [], frameState: state.frameState || null, insert: state.insert || null },
+    swRecordingState: { isRecording: state.isRecording, starting: !!state.starting, isPaused: state.isPaused, pausedUrl: state.pausedUrl || null, tabId: state.tabId, actionCount: state.actionCount || 0, stepCount: state.stepCount || 0, capturedHeaders: state.capturedHeaders || {}, navigation: state.navigation || null, lastInteractionAt: state.lastInteractionAt || null, tabs: state.tabs || [], pendingTabSteps: state.pendingTabSteps || [], frameState: state.frameState || null, insert: state.insert || null },
   });
 }
 
@@ -853,7 +854,7 @@ async function beginRecording({ projectId, title, tabId, insert = null }) {
   // ended the new one with "The recording ended by itself" (owner, 2026-12-18: "recording
   // stopped but I just started recording"). While `starting`, a page that loads waits for
   // RECORDER_START (content/index.js restoreIfRecording) and RECORDING_LOST is refused.
-  state.isRecording = true; state.starting = true; state.isPaused = false; state.tabId = tabId; state.capturedHeaders = {};
+  state.isRecording = true; state.starting = true; state.isPaused = false; state.pausedUrl = null; state.tabId = tabId; state.capturedHeaders = {};
   state.navigation = null; state.lastInteractionAt = null; state.actionCount = 0; state.stepCount = 0;
   // What an earlier recording left to be said (it ended while its page could not be told,
   // its tab was closed) is not said during this one.
@@ -903,7 +904,7 @@ Object.assign(messageHandlers, {
       try {
         const reply = await chrome.tabs.sendMessage(state.tabId, { type: 'RECORDER_STOP' }, { frameId: 0 });
         if (reply && reply.stillRecording) {
-          state.isPaused = true; BadgeService.setPaused();
+          state.isPaused = true; state.pausedUrl = (await chrome.tabs.get(state.tabId).catch(() => null))?.url || null; BadgeService.setPaused();
           persistRecordingState();
           return { ok: true, stillRecording: true, unsent: Number(reply.unsent) || 0, completed: false, auth: !!reply.auth };
         }
@@ -993,6 +994,8 @@ Object.assign(messageHandlers, {
   async GET_CAPTURED_HEADERS() { await rehydrated; return { ok: true, headersByHost: { ...(state.capturedHeaders || {}) } }; },
   async PAUSE_RECORDING() {
     await rehydrated;
+    // Where it was paused: resumed on another page, the test opens that one (content recordWhereResumed).
+    if (!state.isPaused) state.pausedUrl = state.tabId ? (await chrome.tabs.get(state.tabId).catch(() => null))?.url || null : null;
     state.isPaused = true; BadgeService.setPaused();
     persistRecordingState();
     if (state.tabId) await chrome.tabs.sendMessage(state.tabId, { type: 'RECORDER_PAUSE' });
@@ -1000,9 +1003,10 @@ Object.assign(messageHandlers, {
   },
   async RESUME_RECORDING() {
     await rehydrated;
-    state.isPaused = false; BadgeService.setRecording();
+    const pausedUrl = state.pausedUrl || null;
+    state.isPaused = false; state.pausedUrl = null; BadgeService.setRecording();
     persistRecordingState();
-    if (state.tabId) await chrome.tabs.sendMessage(state.tabId, { type: 'RECORDER_RESUME' });
+    if (state.tabId) await chrome.tabs.sendMessage(state.tabId, { type: 'RECORDER_RESUME', pausedUrl });
     return { ok: true };
   },
   // The popup's Undo: the same undo the toolbar's button does, in the recorded page (the

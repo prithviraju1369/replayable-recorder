@@ -849,7 +849,7 @@ describe('assert-list', () => {
   });
   test('a Next that stays pressable and shows the same items is the end', async () => {
     catalog(['Apron', 'Blanket'], { stuck: true });
-    const r = await executeStep(products([{ kind: 'count', op: 'equals', value: 2 }], pages()), { stepToken: 't4' });
+    const r = await executeStep(products([{ kind: 'count', op: 'equals', value: 2 }], pages()), { stepToken: 't4', listSlowMs: 0 });
     assert.equal(r.ok, true, r.error);
     assert.equal(r.visualComparison.pages, 1);
   });
@@ -1155,4 +1155,47 @@ test('a fill step into a date field written another way fails here as it does on
   const good = await executeStep(act({ action_type: 'fill', locator_value_1: '#born', value: '2026-12-05' }));
   assert.equal(good.ok, true);
   assert.equal(document.querySelector('#born').value, '2026-12-05');
+});
+
+// Review of 2026-12-28: a variable that is empty in the run (E4), and a next page that did not come (E6).
+test('"it says …" with a variable that is empty in this run fails; left empty by the person it is only "is it shown"', async () => {
+  document.body.innerHTML = '<p id="msg">Order confirmed</p>';
+  const say = (extra) => executeStep({ action_type: 'assert-element-visible', locator_value_1: '#msg', input_type: 'validate', value: '', ...extra });
+  assert.equal((await say({ emptied: { value: 'WORD' } })).error, 'It is shown, but its text could not be checked: the variable WORD is empty in this run, so there is nothing to compare with: give it a value');
+  assert.equal((await say({})).ok, true);
+});
+describe('also the next pages: the page after a press', () => {
+  const step = (rule) => ({ action_type: 'assert-list', locator_value_1: '#l', value: JSON.stringify({ target: 'the prices', items: { selector: ':scope > li' }, rules: [rule], pages: { next: ['#next'] }, timeoutMs: 200 }) });
+  const lt25 = { kind: 'every', op: 'lt', value: '25' };
+  const store = {};
+  // The page's own account of its loading (performance): jsdom has none, so it is told here.
+  const on = async (entries, fn) => {
+    const chromeWas = global.chrome, was = performance.getEntriesByType;
+    global.chrome = { ...chromeWas, storage: { local: { get: async (k) => ({ [k]: store[k] }), set: async (v) => { Object.assign(store, v); }, remove: async (k) => { delete store[k]; } } } };
+    performance.getEntriesByType = (type) => entries[type] || [];
+    try { return await fn(); } finally { global.chrome = chromeWas; performance.getEntriesByType = was; }
+  };
+  const kept = (token) => { store.swBrowserRunList = { token, items: [{ text: '10', where: [] }, { text: '20', where: [] }], pages: 1, last: [{ text: '10', where: [] }, { text: '20', where: [] }], pressedAt: 0 }; };
+  test('loaded anew and answered 500: the check fails, with the runner\'s sentence', async () => {
+    kept('a:1');
+    document.body.innerHTML = '<h1>Internal Server Error</h1>';
+    const r = await on({ navigation: [{ responseStatus: 500 }] }, () => executeStep(step(lt25), { stepToken: 'a:1' }));
+    assert.equal(r.error, 'The prices: page 2 did not load (the site answered 500), so the list could not be checked to its end. Run the test again; if it happens again, open that page yourself');
+    assert.equal(store.swBrowserRunList, undefined);
+  });
+  test('loaded, but without the list: judged on what was read, and said', async () => {
+    kept('a:2');
+    document.body.innerHTML = '<h1>Nothing more</h1>';
+    const r = await on({ navigation: [{ responseStatus: 200 }] }, () => executeStep(step(lt25), { stepToken: 'a:2' }));
+    assert.deepEqual([r.ok, r.warned, r.warning], [true, true, 'Only the first page was checked. Page 2: the list was empty or gone after the button was pressed']);
+  });
+  test('drawn in place, and its request answered 500 or 404', async () => {
+    const press = (status, token) => {
+      document.body.innerHTML = '<ul id="l"><li>10</li><li>20</li></ul><button id="next">Next</button>';
+      return on({ resource: [{ initiatorType: 'fetch', name: `${document.location.origin}/items`, responseStatus: status, startTime: performance.now() + 60000 }] }, () => executeStep(step(lt25), { stepToken: token }));
+    };
+    assert.match((await press(500, 'a:3')).error, /page 2 did not load \(the site answered 500\)/);
+    const told = await press(404, 'a:4');
+    assert.deepEqual([told.ok, told.warning], [true, 'Only the first page was checked. Page 2: a request of the page was answered 404']);
+  });
 });

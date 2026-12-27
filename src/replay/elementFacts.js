@@ -35,7 +35,7 @@
 //                                                          and y, its width for width and x): `percent` of it, 100 when
 //                                                          it says none (desktop app 1.1.57, recorder 1.0.51)
 // The text, value and style rules compare with valueCompare.js (text, numbers, dates, colours).
-import { compareValue, opWords, opShould, clipText, sameStyleValue, showColor, execPattern } from './valueCompare.js';
+import { compareValue, opWords, opShould, clipText, sameStyleValue, showColor, execPattern, emptiedReason, emptiedBy, emptiedNote, expectedNumber, notANumber, unmarked } from './valueCompare.js';
 
 export const ELEMENT_HAS_TIMEOUT_MS = 5000;
 export const ATTRIBUTE_OPS = ['equals', 'notEquals', 'contains', 'notContains', 'matches', 'exists', 'notExists'];
@@ -355,7 +355,7 @@ export function ruleWords(rule) {
   if (againstElement(r)) return besideWords(r, r.kind === 'text' ? opWords(r.op, THAT_ONE) : `${SIZE_WORDS[r.name] || r.name} ${sizeOp(r)}`);
   if (r.kind === 'state') return STATE_WORDS[r.name] || String(r.name || '');
   if (r.kind === 'count') {
-    const n = Number(r.value);
+    const n = expectedNumber(r.value) ?? `“${clipText(r.value, 40)}”`;
     if (r.op === 'gt') return `more than ${n} like this on the page`;
     if (r.op === 'lt') return `fewer than ${n} like this on the page`;
     if (r.op === 'notEquals') return `not ${n} like this on the page`;
@@ -388,6 +388,8 @@ export function evaluateElementRule(rule, facts) {
   const f = facts || {};
   const classes = f.classes || [];
   const attrs = f.attributes || {};
+  const unsaid = emptiedReason(r);   // a variable that is empty in this run
+  if (unsaid) return { passed: false, actual: unsaid };
   if (r.kind === 'class') {
     const has = classes.includes(r.name);
     return { passed: r.present === false ? !has : has, actual: classes.length ? `it has “${classes.join(' ')}”` : 'it has no class names' };
@@ -448,8 +450,8 @@ export function evaluateElementRule(rule, facts) {
     const byCode = codeCountKey(r);
     const count = !f.counts ? null : byCode && f.counts[byCode] != null ? f.counts[byCode] : f.counts[r.selector];
     if (count == null) return { passed: false, actual: 'they could not be counted' };
-    const n = Number(r.value);
-    if (!Number.isFinite(n)) return { passed: false, actual: 'what to compare the number with is not a number' };
+    const n = expectedNumber(r.value);
+    if (n == null) return { passed: false, actual: emptiedBy(r) ? emptiedNote(emptiedBy(r)) : notANumber(r.value) };
     const passed = r.op === 'gte' ? count >= n : r.op === 'lte' ? count <= n : r.op === 'gt' ? count > n : r.op === 'lt' ? count < n : r.op === 'notEquals' ? count !== n : count === n;
     return { passed, actual: `there ${count === 1 ? 'is' : 'are'} ${count}` };
   }
@@ -503,14 +505,14 @@ export function evaluateElementRule(rule, facts) {
       const limit = px(whole * percent / 100), is = px(have);
       return { passed: compareValue(r.op === 'equals' ? 'numEquals' : r.op === 'notEquals' ? 'numEquals' : r.op, String(is), String(limit)).passed !== (r.op === 'notEquals'), actual: `it is ${is} pixels, ${windowShare(r)} is ${limit}` };
     }
-    const n = Math.round(have * 100) / 100, c = compareValue(r.op === 'equals' ? 'numEquals' : r.op, String(n), String(r.value));
-    return { passed: r.op === 'notEquals' ? Number(r.value) !== n : c.passed, actual: c.note || `it is ${n} pixels` };
+    const n = Math.round(have * 100) / 100, c = compareValue(r.op === 'equals' || r.op === 'notEquals' ? 'numEquals' : r.op, String(n), String(r.value));
+    return { passed: r.op === 'notEquals' ? !c.note && !c.passed : c.passed, actual: c.note || `it is ${n} pixels` };
   }
   return { passed: false, actual: 'this rule is not understood' };
 }
 
 export function evaluateElementRules(rules, facts) {
-  return (rules || []).map(rule => ({ rule, words: ruleWords(rule), ...evaluateElementRule(rule, facts) }));
+  return (rules || []).map(rule => ({ rule: unmarked(rule), words: ruleWords(rule), ...evaluateElementRule(rule, facts) }));
 }
 
 // What a missed rule reads like, with what was there instead.

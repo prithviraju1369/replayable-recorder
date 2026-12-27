@@ -21,7 +21,8 @@ test('resolvePath handles dots, brackets, quoted keys, wildcards and deep search
   assert.deepEqual(resolvePath(json, '$.missing'), { found: false, keyPaths: [] });
   // Every member of an object, by brackets: the member's own name is in the keys.
   assert.deepEqual(resolvePath({ session: { id: 's1', secret: 'x' } }, '$.session[*]').keyPaths, [['session', 'id'], ['session', 'secret']]);
-  assert.equal(resolvePath(json, '$.tags[?(@ == "web")]').unsupported, true);
+  assert.deepEqual(resolvePath(json, '$.tags[?(@ == "web")]'), { found: true, value: ['web'], keyPaths: [['tags', '1']] });
+  assert.equal(resolvePath(json, '$.tags[(@.length-1)]').unsupported, true);
 });
 
 test('collectPaths lists every path for the picker', () => {

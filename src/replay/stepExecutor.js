@@ -22,10 +22,10 @@ import { wordsOf, wordsMissing, onlyItsPlace } from './wordsFit.js';
 import { findKindInPage } from './kindInPage.js';
 import { kindFor, isNamed, kindTimeout, kindSettles, kindMissing, FINAL } from './kindUse.js';
 import { readElementFacts, parseElementSpec, factOptionsOf, evaluateElementRules, absentCheck, absentResult, elementFailureMessage, ELEMENT_HAS_TIMEOUT_MS, parseRememberSpec, rememberFrom, rememberFailureMessage } from './elementFacts.js';
-import { parsePageSpec, judgePage, textInPage, textThere, aboutTag, tagNever, tagsInPage, askTags, tagClock, pageFailureMessage, compareValue, parseNumber, evalNumberExpression } from './valueCompare.js';
+import { emptiedBy, emptiedNote, parsePageSpec, judgePage, textInPage, textThere, aboutTag, tagNever, tagsInPage, askTags, tagClock, pageFailureMessage, compareValue, parseNumber, evalNumberExpression } from './valueCompare.js';
 import { parseConditionSpec, conditionHolds, conditionWords, lastRoundWarning, judgeValueCondition, CONDITION_WAIT_MS } from './conditions.js';
 import { readPageHealth, parseHealthSpec, healthReadOptions, needsErrors, needsLoad, evaluateHealthRules, healthFailureMessage, healthWarningMessage, HEALTH_LOAD_WAIT_MS } from './pageHealth.js';
-import { readListItems, parseListSpec, listReadOptions, listPageLimit, sameItems, evaluateListRules, listFailureMessage, listSummary, listIsEach, eachLabel, LIST_TIMEOUT_MS, LIST_PAGE_WAIT_MS, LIST_MAX_ITEMS } from './listCheck.js';
+import { readListItems, parseListSpec, listReadOptions, listPageLimit, sameItems, evaluateListRules, listFailureMessage, listSummary, listIsEach, eachLabel, LIST_TIMEOUT_MS, LIST_PAGE_WAIT_MS, LIST_SLOW_PAGE_MS, readPageTurn, judgePageTurn, pageFailure, pagesWarning, LIST_MAX_ITEMS } from './listCheck.js';
 import { parseCompareSpec, valuesOf, judgeCompare, compareFailureMessage, compareDetails } from './compareCheck.js';
 // A failure sentence starts with a capital, whatever the check's own name for the thing starts with.
 const sentenceStart = (t) => { const s = String(t == null ? '' : t); return s ? s.charAt(0).toUpperCase() + s.slice(1) : s; };
@@ -1119,17 +1119,32 @@ async function listCheck(action, ctx) {
   const options = listReadOptions(spec);
   const timeoutMs = Number.isFinite(Number(spec.timeoutMs)) ? Number(spec.timeoutMs) : LIST_TIMEOUT_MS;
   const maxPages = listPageLimit(spec);
-  let found = await findElement(action, ASSERT_TIMEOUT_MS, { state: 'attached' });
+  const details = (results, items, pages) => ({ kind: 'list', target: spec.target || null, results, ...listSummary(items, pages) });
+  // No new items after the button for more: the end of the list, or a page that did not load
+  // (listCheck.js judgePageTurn, the runner's rule). `why` null: the end.
+  const turned = (all, pages, why, { selectorUsed, locatorLog }) => {
+    const items = all.slice(0, LIST_MAX_ITEMS), results = evaluateListRules(spec, items);
+    if (why?.failed) throw Object.assign(new Error(pageFailure(spec.target, pages + 1, why.failed)), { locatorLog, details: details(results, items, pages) });
+    const warning = why ? pagesWarning(pages, why.unsure) : null;
+    if (results.every(r => r.passed)) return { ok: true, selectorUsed, locatorLog, ...(warning ? { warned: true, warning } : {}), visualComparison: details(results, items, pages) };
+    throw Object.assign(new Error(`${listFailureMessage(spec.target, results, spec)}${onlyItsPlace(locatorLog, items.length)}${warning ? `. ${warning}` : ''}`), { locatorLog, details: details(results, items, pages) });
+  };
+  // Going on after a page load: what the pages before this one held.
+  const kept = maxPages > 1 ? await listProgress(ctx) : null;
+  let found;
+  try { found = await findElement(action, ASSERT_TIMEOUT_MS, { state: 'attached' }); }
+  catch (err) {
+    // The page the button for more led to, without the list on it: it did not load, or the list ended there.
+    if (!kept) throw err;
+    await forgetListProgress();
+    return turned(kept.items, kept.pages, judgePageTurn({ turn: readPageTurn(kept.pressedAt), waiting: false, items: 0 }), { selectorUsed: null, locatorLog: err.locatorLog || null });
+  }
   const { selectorUsed, locatorLog } = found;
   const read = async () => {
     if (!found.el.isConnected) found = await findElement(action, 3000, { state: 'attached' });   // the list was drawn again
     return readListItems(found.el, options);
   };
-  const details = (results, items, pages) => ({ kind: 'list', target: spec.target || null, results, ...listSummary(items, pages) });
   const fail = (results, items, pages) => Object.assign(new Error(listFailureMessage(spec.target, results, spec) + onlyItsPlace(locatorLog, items.length)), { locatorLog, details: details(results, items, pages) });
-
-  // Going on after a page load: what the pages before this one held.
-  const kept = maxPages > 1 ? await listProgress(ctx) : null;
   const all = kept ? [...kept.items] : [];
   let pages = kept ? kept.pages : 0;
   let last = kept ? kept.last : null;
@@ -1152,36 +1167,52 @@ async function listCheck(action, ctx) {
   // The page this script woke up on after a press: new items are a page more; the same
   // ones again (or none) mean the press led nowhere, and the pages before were the list.
   if (now.items.length > 0 && !(last && sameItems(now.items, last))) { all.push(...now.items); last = now.items; pages++; }
+  else if (kept) {
+    await forgetListProgress();
+    return turned(all, pages, judgePageTurn({ turn: readPageTurn(kept.pressedAt), waiting: false, items: now.items.length }), { selectorUsed, locatorLog });
+  }
 
   const next = { ...action };
   for (let i = 1; i <= 7; i++) next[`locator_value_${i}`] = null;
   spec.pages.next.filter(Boolean).slice(0, 7).forEach((sel, i) => { next[`locator_value_${i + 1}`] = sel; });
+  let why = null;   // the list was not seen to its end
   while (pages >= 1 && pages < maxPages && all.length < LIST_MAX_ITEMS) {
     let button;
     try { button = await findElement(next, 1500); } catch { break; }
     if (!canPress(button.el)) break;
-    await noteListProgress(ctx, { items: all, pages, last });
+    const pressedAt = Date.now(), busyBefore = readPageTurn(pressedAt).busy;
+    await noteListProgress(ctx, { items: all, pages, last, pressedAt });
+    // The page is being left: the next one is on its way, however long it takes to answer.
+    let leaving = false;
+    const onLeave = () => { leaving = true; };
+    window.addEventListener('beforeunload', onLeave);
     realClick(button.el);
     // The next page drawn in place: other items than the ones just read. (When the page
     // loads anew instead, this script ends here and the step is sent again.)
     const until = Date.now() + LIST_PAGE_WAIT_MS;
-    let more = null;
+    let more = null, shown = 0, turn = null, waiting = false;
     for (;;) {
       await sleep(200);
       more = await read().catch(() => null);
       if (more && more.items.length > 0 && !sameItems(more.items, last)) break;
-      if (Date.now() >= until) { more = null; break; }
+      shown = more ? more.items.length : 0;
+      more = null;
+      if (Date.now() < until) continue;
+      turn = readPageTurn(pressedAt);
+      waiting = leaving || turn.busy > busyBefore;
+      // A request that is still open cannot be seen from in here: with none answered yet, a
+      // button that can still be pressed gets the longer wait too.
+      const maybe = turn.done === 0 && button.el.isConnected && canPress(button.el);
+      if (!(waiting || maybe) || Date.now() >= pressedAt + (ctx?.listSlowMs ?? LIST_SLOW_PAGE_MS) || judgePageTurn({ turn, waiting, items: shown })?.failed) break;
     }
-    if (!more) break;
+    window.removeEventListener('beforeunload', onLeave);
+    if (!more) { why = judgePageTurn({ turn, waiting, items: shown }); break; }
     all.push(...more.items);
     last = more.items;
     pages++;
   }
   await forgetListProgress();
-  const items = all.slice(0, LIST_MAX_ITEMS);
-  results = evaluateListRules(spec, items);
-  if (results.every(r => r.passed)) return { ok: true, selectorUsed, locatorLog, visualComparison: details(results, items, Math.max(1, pages)) };
-  throw fail(results, items, Math.max(1, pages));
+  return turned(all, Math.max(1, pages), why, { selectorUsed, locatorLog });
 }
 
 function assertStorage(action) {
@@ -1334,6 +1365,7 @@ export async function executeStep(action, ctx = {}) {
       }
       case 'assert-element-visible': {
         const { el, selectorUsed, locatorLog } = await findElement(action, ASSERT_TIMEOUT_MS, { words: wordsOf(action, locatorsOf(action)) });
+        if (action.input_type === 'validate' && emptiedBy(action)) throw Object.assign(new Error(`It is shown, but its text could not be checked: ${emptiedNote(emptiedBy(action))}`), { locatorLog });
         if (action.input_type === 'validate' && action.value) {
           const actualText = (el.textContent ?? '').trim();
           if (!normalize(actualText).includes(normalize(action.value))) throw new Error(`It is shown, but it reads “${actualText}”, which does not contain “${action.value}”`);

@@ -12,8 +12,8 @@ import { designReport, notComparedReport, partCompared, partMissing, choiceOf, p
 import { readElementStyles } from '../replay/pageStyles.js';
 import { extractStyles as extractFigmaStyles } from '../replay/figmaStyles.js';
 import FigmaService from '../services/FigmaService.js';
-import { buildDesignCheckAction, buildWindowSizeAction, buildWaitAction, buildSpacingCheckAction, buildPaddingCheckAction, buildNetworkAssertionAction, buildNetworkNotCalledAction, buildElementHasAction, buildAccessibilityAction, buildTextAssertionAction, buildAssertionAction, buildUrlAssertionAction, buildPageAssertionAction, buildRememberAction, buildListAction, buildValuesAction, buildCompareAction, buildPageHealthAction, buildLooksSameAction, buildDialogAction, buildDownloadAction, visualCheckTarget, elementSummary, describeElement as labelForElement, checkLabel, SPACING_OVERLAP_MESSAGE } from '../recorder/ActionBuilder.js';
-import { buildNavigationStep, buildHistorySteps, decideNavigationKind, loadNeedsStep } from '../recorder/navigationStep.js';
+import { buildNavigateAction, buildDesignCheckAction, buildWindowSizeAction, buildWaitAction, buildSpacingCheckAction, buildPaddingCheckAction, buildNetworkAssertionAction, buildNetworkNotCalledAction, buildElementHasAction, buildAccessibilityAction, buildTextAssertionAction, buildAssertionAction, buildUrlAssertionAction, buildPageAssertionAction, buildRememberAction, buildListAction, buildValuesAction, buildCompareAction, buildPageHealthAction, buildLooksSameAction, buildDialogAction, buildDownloadAction, visualCheckTarget, elementSummary, describeElement as labelForElement, checkLabel, SPACING_OVERLAP_MESSAGE } from '../recorder/ActionBuilder.js';
+import { buildNavigationStep, buildHistorySteps, decideNavigationKind, loadNeedsStep, resumedElsewhere } from '../recorder/navigationStep.js';
 import { makeOwnsKey } from '../recorder/ownKeys.js';
 import { makePageHold } from '../recorder/pageHold.js';
 import { hearPage, pageSender } from '../recorder/pageChannel.js';
@@ -331,13 +331,15 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       recorder?.resume();
       uiState.isPaused = false;
       uiState.saveState = null; uiState.saveFailure = null;
+      recordWhereResumed(message.pausedUrl);
       updateUI();
       sendResponse({ ok: true });
       break;
     case 'RECORDER_UNDO':
       // From the popup's Undo (through the service worker): same as the toolbar's button.
       if (!recorder) { sendResponse({ ok: false, error: 'Nothing is being recorded on this page' }); return false; }
-      undoLastStep().finally(() => sendResponse({ ok: true, canUndo: uiState.canUndo }));
+      // `ok` only when a step was taken back: the popup takes the row off its list for it.
+      undoLastStep().catch(() => true).then(done => sendResponse(done === false ? { ok: false, error: 'Nothing to undo on this page' } : { ok: true, canUndo: uiState.canUndo }));
       return true;
     case 'INSPECTOR_TOGGLE':
       message.enabled ? startCheck('figma') : closeDesignPanel();
@@ -821,7 +823,7 @@ async function undoLastStep() {
   recorder?.flushPending(); // text still being typed is the newest step
   const entry = undoStack.pop();
   uiState.canUndo = undoStack.length > 0;
-  if (!entry) { showInfoToast('Nothing to undo on this page.'); updateUI(); return; }
+  if (!entry) { showInfoToast('Nothing to undo on this page.'); updateUI(); return false; }
   const { action, saved, checkKey } = entry;
   forgetStepForNetwork(actionCount);
   actionCount = Math.max(0, actionCount - 1);
@@ -1098,6 +1100,13 @@ async function adoptRecording() {
   await restoreIfRecording({ adopted: true });
 }
 
+// Resumed on another page than the one it was paused on: the steps that follow belong to this page, so
+// the test opens it.
+function recordWhereResumed(pausedUrl) {
+  if (!IS_TOP_FRAME || !recorder || !resumedElsewhere(pausedUrl, window.location.href)) return;
+  recordStep(buildNavigateAction(window.location.href, Date.now()), { undoable: false });
+}
+
 // Exactly one step per page load: `navigate` when the user chose the address (and for the
 // first step of a session), `wait-for-url` when a step on the previous page led here
 // (recorder/navigationStep.js). Called when the content script starts on the new page and
@@ -1107,6 +1116,8 @@ function recordPageLoad(navigation, { lastInteractionAt = null, isFirstStep = fa
   const id = navigation?.id ?? null;
   if (recordedNavId !== undefined && (id === null || id === recordedNavId)) return;
   recordedNavId = id;
+  // Paused: where the person goes meanwhile is no step. Resume says where they are then.
+  if (uiState.isPaused) { updateUI(); return; }
   recorder?.flushPending();
   // Back or Forward pressed in the browser, to a page that loads: "Go back" / "Go forward",
   // not "Go to <address>" (recorder/historyMoves.js says what is known and from where).
@@ -4000,14 +4011,12 @@ async function restoreIfRecording({ adopted = false } = {}) {
     recorder.start();
     // The recording came to this tab from another one: that move is a step (and so is a
     // tab that closed), recorded before this page's own load.
+    if (bgState.isPaused) uiState.isPaused = true;   // before this page's own load is judged
     const navAt = Math.round(Number(bgState.navigation?.timeStamp)) || null;
     const switchedAt = recordTabSteps(bgState.pendingTabSteps, { notAfter: !adopted && navAt ? navAt - 1 : null, notBefore: Number(bgState.lastInteractionAt) || 0 });
     if (adopted) recordedNavId = bgState.navigation?.id ?? null; // this document's load was recorded when it happened
     else recordPageLoad(bgState.navigation || null, { lastInteractionAt: bgState.lastInteractionAt || null, notBefore: switchedAt ? switchedAt + 1 : 0 });
-    if (bgState.isPaused) {
-      uiState.isPaused = true;
-      recorder.pause();
-    }
+    if (bgState.isPaused) recorder.pause();
 
     // Resume auto-flush for SyncService and attach beforeunload safety-net.
     SyncService._startAutoFlush();

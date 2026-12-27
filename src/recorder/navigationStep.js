@@ -74,6 +74,11 @@ export function buildHistorySteps({ url, move, navigation = null, lastInteractio
   return Array.from({ length: times }, (_, i) => ({ sequence: 0, actionType: 'history', url, locatorType: null, locatorValues: [], inputType: null, value: move?.value === 'forward' ? 'forward' : 'back', visualCheckData: null, capturedAt: first + i }));
 }
 
+// Is the page a recording goes on at another one than where it was paused? Unknown = no.
+export function resumedElsewhere(pausedUrl, url) {
+  return typeof pausedUrl === 'string' && /^https?:/.test(pausedUrl) && /^https?:/.test(String(url || '')) && pausedUrl !== url;
+}
+
 // The person loaded the page they were on again (the reload button, F5, "Reload" in the
 // menu): never the first step, which opens the page whatever Chrome calls the load.
 export function isReload({ navigation = null, isFirstStep = false } = {}) {

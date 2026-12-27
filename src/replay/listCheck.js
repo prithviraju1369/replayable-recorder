@@ -48,12 +48,13 @@
 // Only items a person can see count (a filtered-out row that is merely hidden is not in
 // the list). A list with no items fails every rule that says something about its items:
 // an empty list would otherwise be "sorted" by a selector that stopped matching.
-import { compareValue, opWords, opShould, parseNumber, parseDate, compareDates, clipText, sameNumber, addNumbers, showNumber, collapse } from './valueCompare.js';
+import { compareValue, opWords, opShould, parseNumber, parseDate, compareDates, clipText, sameNumber, addNumbers, showNumber, collapse, emptiedReason, emptiedBy, emptiedNote, expectedNumber, notANumber, unmarked } from './valueCompare.js';
 
 export const LIST_TIMEOUT_MS = 5000;
 export const LIST_MAX_PAGES = 20;          // never more pages than this, whatever the step says
 export const LIST_DEFAULT_PAGES = 10;
 export const LIST_PAGE_WAIT_MS = 5000;     // how long the next page may take to show
+export const LIST_SLOW_PAGE_MS = 15000;    // and how long one that is still on its way
 export const LIST_MAX_ITEMS = 5000;        // read at most this many items in all
 export const LIST_RULE_KINDS = ['sorted', 'every', 'none', 'some', 'unique', 'count', 'row', 'sequence', 'exact', 'same', 'sum', 'total', 'pair'];
 export const LIST_EACH_MAX = 30;           // values clicked one by one, at most
@@ -159,6 +160,61 @@ export function listPageLimit(spec) {
   const n = Number(spec.pages.max);
   return Math.max(1, Math.min(LIST_MAX_PAGES, Number.isFinite(n) && n > 0 ? Math.floor(n) : LIST_DEFAULT_PAGES));
 }
+// ── After "Next" was pressed and no new items came ───────────────────────────
+// The last page, or a page that did not load? Until 2026-12-28 both ended the list, so a check
+// passed on the first page alone when the second answered 500 or took seven seconds.
+//
+// What the page says of it. Runs inside the page, so it is self-contained. `since`: when the button
+// was pressed (Date.now()). → { answered: the error the page itself was answered with, broken: the
+// browser's own error page, calls: [{ status, own }] requests answered with an error since
+// (status 0: no answer), done: how many were answered at all, busy: how many signs of loading show }
+export function readPageTurn(since) {
+  const here = document.location;
+  const site = (host) => String(host).split('.').slice(-2).join('.');
+  const at = (e) => performance.timeOrigin + e.startTime;
+  const nav = performance.getEntriesByType('navigation')[0];
+  const fresh = performance.timeOrigin > since;
+  const asked = performance.getEntriesByType('resource').filter(e => (e.initiatorType === 'fetch' || e.initiatorType === 'xmlhttprequest') && at(e) >= since - 50);
+  const calls = [];
+  for (const e of asked) {
+    let host = '', same = false;
+    try { const u = new URL(e.name); host = u.hostname; same = u.origin === here.origin; } catch (err) { continue; }
+    // Of another origin that does not say its status, 0 says nothing.
+    if (e.responseStatus >= 400 || (e.responseStatus === 0 && same)) calls.push({ status: e.responseStatus, own: site(host) === site(here.hostname) });
+  }
+  let busy = document.readyState === 'complete' ? 0 : 1;
+  const signs = document.querySelectorAll('[aria-busy="true"], [role="progressbar"], [class*="spinner" i], [class*="loading" i], [class*="loader" i], [class*="skeleton" i]');
+  for (const el of Array.from(signs).slice(0, 200)) {
+    const box = el.getBoundingClientRect(), style = getComputedStyle(el);
+    if (box.width > 0 && box.height > 0 && style.visibility !== 'hidden' && style.opacity !== '0') busy++;
+  }
+  return { answered: fresh && nav && nav.responseStatus >= 400 ? nav.responseStatus : null, broken: here.protocol === 'chrome-error:', calls, done: asked.length, busy };
+}
+// → { failed: why } (it clearly did not load), { unsure: why } (say so, and judge what was read), or
+// null: the same list again, so there was no further page. `turn`: readPageTurn's answer (null: the
+// page could not be asked), `waiting`: it was still on its way when the wait ended, `items`: how
+// many the list shows now.
+export function judgePageTurn({ turn, waiting, items }) {
+  if (turn && turn.broken) return { failed: 'the browser could not open it' };
+  if (turn && turn.answered) return { failed: `the site answered ${turn.answered}` };
+  const calls = (turn && turn.calls) || [];
+  const down = calls.find(c => c.own && c.status >= 500);
+  if (down) return { failed: `the site answered ${down.status}` };
+  if (waiting) return { unsure: `it had not loaded after ${LIST_SLOW_PAGE_MS / 1000} s` };
+  // A 404 is how some sites say "there is no such page"; one of another site may be about something else.
+  const missed = calls.find(c => c.own);
+  if (missed) return { unsure: missed.status ? `a request of the page was answered ${missed.status}` : 'a request of the page got no answer' };
+  if (!items) return { unsure: 'the list was empty or gone after the button was pressed' };
+  return null;
+}
+export function pageFailure(target, page, why) {
+  const t = String(target || 'The list');
+  return `${t.charAt(0).toUpperCase()}${t.slice(1)}: page ${page} did not load (${why}), so the list could not be checked to its end. Run the test again; if it happens again, open that page yourself`;
+}
+export function pagesWarning(pages, why) {
+  return `Only the first ${pages === 1 ? 'page was' : `${pages} pages were`} checked. Page ${pages + 1}: ${why}`;
+}
+
 // Whether two reads of the list show the same items (the next page has not arrived yet).
 export function sameItems(a, b) {
   if (!a || !b || a.length !== b.length) return false;
@@ -240,7 +296,7 @@ export function listRuleWords(rule, spec) {
   if (r.kind === 'some') return `at least one item ${opWords(r.op, r.value)}`;
   if (r.kind === 'unique') return 'no two are the same';
   if (r.kind === 'count') {
-    const n = Number(r.value);
+    const n = expectedNumber(r.value) ?? `“${clipText(r.value, 40)}”`;
     return `${r.op === 'gte' ? 'at least ' : r.op === 'lte' ? 'at most ' : ''}${n} ${n === 1 ? 'item' : 'items'}`;
   }
   if (r.kind === 'row') {
@@ -279,16 +335,30 @@ export function evaluateListRule(rule, items, spec) {
   const texts = list.map(i => i.text);
   const empty = 'the list is empty';
   const how = { dateOrder: r.dateOrder, matchCase: r.matchCase === true };
+  // What the rule itself cannot be judged by (an empty variable) fails it whatever the items are; an
+  // empty list stays "none of them does".
+  const unsaid = r.kind === 'row' ? emptiedReason(r.where) || emptiedReason(r) : emptiedReason(r);
+  if (unsaid && !(r.kind === 'none' && list.length === 0)) return { passed: false, actual: unsaid };
   if (r.kind === 'count') {
-    const n = Number(r.value), have = list.length;
+    const n = expectedNumber(r.value), have = list.length;
+    if (n == null) return { passed: false, actual: emptiedBy(r) ? emptiedNote(emptiedBy(r)) : notANumber(r.value) };
     const passed = r.op === 'gte' ? have >= n : r.op === 'lte' ? have <= n : have === n;
     return { passed, actual: `there ${have === 1 ? 'is' : 'are'} ${have}` };
   }
   if (r.kind === 'none') {
-    const at = texts.findIndex(t => compareValue(r.op, t, r.value, how).passed);
-    if (at === -1) return { passed: true, actual: list.length ? `none of the ${list.length} does` : empty };
-    const more = texts.filter(t => compareValue(r.op, t, r.value, how).passed).length - 1;
-    return { passed: false, actual: `the ${ordinalWord(at + 1)} is ${quote(texts[at])}${more > 0 ? `, and ${more} more` : ''}` };
+    const results = texts.map(t => compareValue(r.op, t, r.value, how));
+    const at = results.findIndex(c => c.passed);
+    if (at !== -1) {
+      const more = results.filter(c => c.passed).length - 1;
+      return { passed: false, actual: `the ${ordinalWord(at + 1)} is ${quote(texts[at])}${more > 0 ? `, and ${more} more` : ''}` };
+    }
+    if (!list.length) return { passed: true, actual: empty };
+    // "None does" is known only of what could be compared: not when the rule's own value or pattern
+    // is no such thing, nor when no item at all reads as a number or a date. Some that do not ("Sold
+    // out" among prices) are said.
+    const unread = results.filter(c => c.unread).length, broken = results.find(c => c.note && !c.unread);
+    if (broken || unread === list.length) return { passed: false, actual: (broken || results[0]).note };
+    return { passed: true, actual: `none of the ${list.length} does${unread ? ` (${unread} could not be compared: ${results.find(c => c.unread).note})` : ''}` };
   }
   if (list.length === 0) return { passed: false, actual: empty };
   if (r.kind === 'sorted') {
@@ -308,11 +378,14 @@ export function evaluateListRule(rule, items, spec) {
     const at = results.findIndex(c => !c.passed);
     if (at === -1) return { passed: true, actual: `all ${list.length} do` };
     const more = results.filter(c => !c.passed).length - 1;
+    // What is wrong with the rule itself is not wrong with so many items.
+    if (results[at].note && !results[at].unread) return { passed: false, actual: results[at].note };
     return { passed: false, actual: `${results[at].note || `the ${ordinalWord(at + 1)} is ${quote(texts[at])}`}${more > 0 ? `, and ${more} more` : ''}` };
   }
   if (r.kind === 'some') {
-    const at = texts.findIndex(t => compareValue(r.op, t, r.value, how).passed);
-    return at === -1 ? { passed: false, actual: `none of the ${list.length} does` } : { passed: true, actual: `the ${ordinalWord(at + 1)} does` };
+    const results = texts.map(t => compareValue(r.op, t, r.value, how)), broken = results.find(c => c.note && !c.unread);
+    const at = results.findIndex(c => c.passed);
+    return at === -1 ? { passed: false, actual: broken ? broken.note : `none of the ${list.length} does` } : { passed: true, actual: `the ${ordinalWord(at + 1)} does` };
   }
   if (r.kind === 'unique') {
     const seen = new Map();
@@ -363,8 +436,8 @@ export function evaluateListRule(rule, items, spec) {
   if (r.kind === 'sum') {
     const { ns, unread } = numbers();
     if (unread) return { passed: false, actual: unread };
-    const want = parseNumber(r.value);
-    if (want == null) return { passed: false, actual: `${quote(r.value, 40)} does not read as a number` };
+    const want = expectedNumber(r.value);
+    if (want == null) return { passed: false, actual: emptiedBy(r) ? emptiedNote(emptiedBy(r)) : notANumber(r.value) };
     // Added up as the decimals they are written as (valueCompare.js addNumbers): two numbers are
     // the same only when they are, so the sum must not carry what binary arithmetic leaves behind.
     const sum = ns.reduce((a, b) => addNumbers(a, b), 0);
@@ -399,7 +472,7 @@ export function evaluateListRule(rule, items, spec) {
 }
 
 export function evaluateListRules(spec, items) {
-  return (spec.rules || []).map(rule => ({ rule, words: listRuleWords(rule, spec), ...evaluateListRule(rule, items, spec) }));
+  return (spec.rules || []).map(rule => ({ rule: rule.where ? { ...unmarked(rule), where: unmarked(rule.where) } : unmarked(rule), words: listRuleWords(rule, spec), ...evaluateListRule(rule, items, spec) }));
 }
 
 // What a missed rule reads like, with what was there instead.

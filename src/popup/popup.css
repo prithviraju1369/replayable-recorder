@@ -97,7 +97,8 @@ body { margin: 0; background: var(--qa-surface-bg); color: var(--qa-surface-text
 .hero-text { margin: 0; font-size: 12px; line-height: 1.5; color: var(--qa-surface-textMuted); }
 .hero-compose { display: flex; gap: 6px; }
 .hero-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin: 0; font-size: 11px; line-height: 16px; color: var(--qa-surface-textMuted); }
-.hero-foot strong { color: var(--qa-surface-text); font-weight: 600; }
+.hero-foot strong { color: var(--qa-surface-text); font-weight: 600; overflow-wrap: anywhere; }
+.hero-foot > span { min-width: 0; }
 .hero-foot-center { justify-content: center; text-align: center; }
 .hero-center { align-items: center; text-align: center; padding: 22px 16px 16px; }
 .hero-badge { display: flex; align-items: center; justify-content: center; width: 44px; height: 44px; border-radius: 50%; background: var(--qa-brand-50); box-shadow: inset 0 0 0 1px var(--qa-brand-200); }

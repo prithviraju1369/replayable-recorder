@@ -340,6 +340,8 @@ function Popup() {
 
   // An error from here carries `status`, so "refused" can be told from "busy".
   async function me(url, token) {
+    // A header holds plain letters only: with others the request never leaves, and it read as "no connection".
+    if (!/^[\x21-\x7e]+$/.test(String(token || ''))) throw Object.assign(new Error('That key does not work. Check that you copied all of it.'), { status: 401 });
     const res = await fetch(`${url}/api/auth/me`, { headers: { Authorization: `Bearer ${token}` } });
     let data;
     try { data = await readJson(res, url); } catch (err) { err.status = res.status; throw err; }
@@ -709,7 +711,7 @@ function Popup() {
       setLiveCount(c => (c ? c - 1 : c));
       setLiveSteps(s => (s ? s.slice(1) : s));
     } catch (err) {
-      setError(err.message === 'Nothing is being recorded on this page' ? 'Undo works for steps on the page you are on. Remove older steps on the test’s page in the dashboard.' : err.message);
+      setError(/^(Nothing is being recorded|Nothing to undo) on this page$/.test(err.message) ? 'Undo works for steps on the page you are on. Remove older steps on the test’s page in the dashboard.' : err.message);
     } finally { setUndoing(false); }
   }
 

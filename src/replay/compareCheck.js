@@ -19,7 +19,7 @@
 //   { kind: 'value', label, value: '{{BASKET_BEFORE}}' | '1' }                   a remembered value or a plain number
 // `label` is how the value reads in sentences ("Subtotal"); it is asked for when the
 // check is added and never used to find anything.
-import { parseNumber, exactNumber, addExact, compareNumbers, numberOf, showExact, parseDate, compareDates, showDate, collapse, clipText } from './valueCompare.js';
+import { emptiedBy, emptiedNote, parseNumber, exactNumber, exactExpression, addExact, compareNumbers, numberOf, showExact, parseDate, compareDates, showDate, collapse, clipText } from './valueCompare.js';
 
 export const COMPARE_TIMEOUT_MS = 5000;
 export const COMPARE_MAX_VALUES = 12;
@@ -54,7 +54,7 @@ function readValue(o, where) {
     const part = o.part && str(o.part.selector).trim() ? { selector: str(o.part.selector).trim() } : null;
     return { kind: 'list', label, agg: o.agg === 'count' ? 'count' : 'sum', locators, items: { selector }, part };
   }
-  if (o.kind === 'value') return { kind: 'value', label, value: str(o.value).trim().slice(0, 400) };
+  if (o.kind === 'value') return { kind: 'value', label, value: str(o.value).trim().slice(0, 400), ...(emptiedBy(o) ? { emptied: { value: emptiedBy(o) } } : {}) };
   throw new Error('This comparison has a kind of value this version cannot read');
 }
 
@@ -127,7 +127,8 @@ export function readingOf(v, read, as, dateOrder) {
   }
   const text = v.kind === 'value' ? str(v.value) : str(r.text);
   if (as === 'number') {
-    const x = exactNumber(text);
+    // A typed value may be a sum ("{{SUBTOTAL}} + 5"); a text of the page is the number it shows.
+    const x = v.kind === 'value' ? exactExpression(text) ?? (/\d\s*[+*×÷−]|\s-\s|\d\s*\/\s*\d/.test(text) ? null : exactNumber(text)) : exactNumber(text);
     if (x == null) return { ok: false, reason: `${valueWords(v)} does not read as a number (it reads “${clipText(text, 40)}”)` };
     return { ok: true, n: numberOf(x), x, shown: showExact(x) };
   }
@@ -164,6 +165,8 @@ export function judgeCompare(spec, reads) {
     return { passed: spec.op === 'equals' ? c === 0 : spec.op === 'before' ? c < 0 : c > 0, left, terms };
   }
   const a = got[0].text, b = got[1].text;
+  // Every text contains nothing.
+  if (spec.op === 'contains' && b === '' && (all[1].kind !== 'value' || emptiedBy(all[1]))) return { passed: false, reason: all[1].kind === 'value' ? emptiedNote(emptiedBy(all[1])) : `${label(1)} shows no text, so there is nothing to compare with`, left, terms };
   return { passed: spec.op === 'equals' ? a === b : spec.op === 'notEquals' ? a !== b : a.includes(b), left, terms };
 }
 

@@ -7,7 +7,7 @@
 // Only the placeholder form `{{ IDENT }}` counts: JSON specs and values that merely contain
 // braces are left alone. Network specs are inspected per JSON string field. A `dialog`
 // step's value is text the page produced, not input, so it is never inspected.
-import { fillNode, fillPlaces, placeNames, fillSelector } from './selectorVariables.js';
+import { fillSettings, fillPlaces, placeNames, fillSelector, emptiedName } from './selectorVariables.js';
 
 const PLACEHOLDER = /\{\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*\}\}/g;
 // Several options of one list are kept as a JSON list of their words.
@@ -25,8 +25,6 @@ function substituteString(text, variables) {
   if (typeof text !== 'string' || !text.includes('{{')) return text;
   return text.replace(PLACEHOLDER, (match, key) => (Object.prototype.hasOwnProperty.call(variables, key) ? String(variables[key] ?? '') : match));
 }
-// A selector inside the settings is filled in as a selector (selectorVariables.js).
-const substituteDeep = (node, variables) => fillNode(node, variables, substituteString);
 export function substituteRemembered(action, remembered = {}) {
   if (!action || !remembered || Object.keys(remembered).length === 0) return action;
   const type = action.action_type ?? action.actionType;
@@ -34,8 +32,10 @@ export function substituteRemembered(action, remembered = {}) {
   if (DEFINING_TYPES.has(type)) return out;
   if (type === 'drag') out.value = fillSelector(action.value, remembered);
   else if (isSpec(type, action.value) && typeof action.value === 'string' && action.value.includes('{{')) {
-    try { out.value = JSON.stringify(substituteDeep(JSON.parse(action.value), remembered)); } catch { out.value = substituteString(action.value, remembered); }
+    try { out.value = JSON.stringify(fillSettings(JSON.parse(action.value), remembered, substituteString)); } catch { out.value = substituteString(action.value, remembered); }
   } else out.value = substituteString(action.value, remembered);
+  // "It says …" with a remembered value that is empty: marked, so that it does not pass unread.
+  if (type === 'assert-element-visible' && emptiedName(action.value, out.value)) out.emptied = { value: emptiedName(action.value, out.value) };
   return out;
 }
 

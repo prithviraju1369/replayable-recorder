@@ -113,3 +113,11 @@ test('a page that a step loaded at once needs no step of its own; a slow one kee
   assert.equal(loadNeedsStep({ kind: 'wait-for-url', navigation: null, lastInteractionAt: 9_700 }), true);
   assert.equal(loadNeedsStep({ kind: 'wait-for-url', navigation: nav, lastInteractionAt: null }), true);
 });
+
+test('resumed on another page than it was paused on: the test opens that page; on the same one, or not known, nothing', async () => {
+  const { resumedElsewhere } = await import('./navigationStep.js');
+  assert.equal(resumedElsewhere('https://shop.example.com/a', 'https://shop.example.com/b'), true);
+  assert.equal(resumedElsewhere('https://shop.example.com/a', 'https://shop.example.com/a'), false);
+  assert.equal(resumedElsewhere(null, 'https://shop.example.com/a'), false);
+  assert.equal(resumedElsewhere(undefined, 'https://shop.example.com/a'), false);
+});

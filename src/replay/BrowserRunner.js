@@ -22,7 +22,7 @@ import { performBackendFetch } from '../services/backendFetch.js';
 import { assertNetworkRequest, assertNetworkNotCalled, evaluateSpec } from './networkAssert.js';
 import { unresolvedVariable, unresolvedVariableMessage, substituteRemembered } from './variables.js';
 import { parsePageSpec, judgePage, pageFailureMessage } from './valueCompare.js';
-import { parseListSpec, listPageLimit, LIST_PAGE_WAIT_MS } from './listCheck.js';
+import { parseListSpec, listPageLimit, LIST_SLOW_PAGE_MS } from './listCheck.js';
 import { urlPatternOf, pathMatchesPattern, waitForUrlMessage, WAIT_FOR_URL_TIMEOUT_MS } from './urlPattern.js';
 import { SLOW_STEP_MS, normalizeSpeed, pausesAfter } from './replaySpeed.js';
 import { STOPPED_REASON, STOPPED_THERE, STOPPED_STEP_MESSAGE, NOT_RUN_MESSAGE } from './replayMessages.js';
@@ -55,7 +55,7 @@ export function resendAllowance(action, stepMs) {
   if (action?.action_type !== 'assert-list') return { resends: MAX_RESENDS, ms: stepMs };
   let pages = 1;
   try { pages = listPageLimit(parseListSpec(action.value)); } catch { pages = 1; }
-  return pages <= 1 ? { resends: MAX_RESENDS, ms: stepMs } : { resends: MAX_RESENDS + pages, ms: stepMs + pages * (LIST_PAGE_WAIT_MS + 3000) };
+  return pages <= 1 ? { resends: MAX_RESENDS, ms: stepMs } : { resends: MAX_RESENDS + pages, ms: stepMs + pages * (LIST_SLOW_PAGE_MS + 3000) };
 }
 // A `navigate` that loads the page although it is open (runner actionHandlers.js LOADS_AGAIN).
 export const LOADS_AGAIN = new Set(['reload', 'fresh']);
@@ -635,7 +635,10 @@ export function createBrowserRunner(deps) {
     }
     const forward = String(action.value || '').trim() === 'forward';
     const before = (await tabInfo(tabId)).url || '';
-    try { await (forward ? tabs.goForward(tabId) : tabs.goBack(tabId)); }
+    // Asked of the page itself: Chrome's own Back passes by pages nobody clicked on, and to it a click of
+    // the replay is none. Its own is the way for a page no script may run on.
+    const moved = scripting?.executeScript ? await scripting.executeScript({ target: { tabId }, func: (f) => { if (f) window.history.forward(); else window.history.back(); return true; }, args: [forward] }).then(() => true, () => false) : false;
+    try { if (!moved) await (forward ? tabs.goForward(tabId) : tabs.goBack(tabId)); }
     catch { throw new Error(`There is no page to go ${forward ? 'forward' : 'back'} to`); }
     const deadline = Date.now() + T.step;
     for (;;) {
@@ -721,6 +724,9 @@ export function createBrowserRunner(deps) {
     };
     // The steps this run does: a dialog's answer is never armed for a step that is turned off.
     const live = withoutTurnedOff(actions);
+    const remembered = {};
+    // The dialog steps right after step `at`, with the values the run remembered until now.
+    const withRemembered = (steps, at) => steps.map((a, n) => (n > at && a.action_type === 'dialog' ? substituteRemembered(a, remembered) : a));
     // One step's own work, apart from reporting it. Raced against the Stop button.
     const perform = async (action, i, startTime) => {
       let handlerResult;
@@ -739,7 +745,7 @@ export function createBrowserRunner(deps) {
       if (action.action_type !== 'navigate') { const away = await offAgreedSite(tabId); if (away) throw offSiteError(away); }
       // Answers for the dialog steps right after this one are armed before it runs
       // (a navigate arms once its page has loaded).
-      if (action.action_type !== 'dialog') await beginStepDialogs(tabId, dialogLookahead(live, live.indexOf(actions[i])), action.action_type !== 'navigate');
+      if (action.action_type !== 'dialog') await beginStepDialogs(tabId, dialogLookahead(withRemembered(live, live.indexOf(actions[i])), live.indexOf(actions[i])), action.action_type !== 'navigate');
       if (action.action_type === 'navigate') {
         await sendProgress(tabId, { index: i + 1, total: actions.length, actionType: action.action_type });
         handlerResult = await navigate(tabId, action.url, action.value);
@@ -829,7 +835,8 @@ export function createBrowserRunner(deps) {
     };
     // Values the run picks up on the way ("Remember a value", a network check's
     // `remember`), put into each later step when it starts (variables.js).
-    const remembered = {};
+    // (`remembered` is declared above `perform`: what a dialog step will answer is put in place
+    // before the step that opens the dialog.)
     for (let i = 0; i < actions.length; i++) {
       const action = substituteRemembered(actions[i], remembered);
       if (stopRequested) { stoppedAt = i; break; }

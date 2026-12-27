@@ -39,12 +39,14 @@ export function parseConditionSpec(value) {
   // the words (never filled in); `value`: what it is compared with.
   if (!VALUE_CONDITION_OPS.includes(spec.op)) throw new Error('This condition does not say how to compare its value');
   if (typeof spec.left !== 'string') throw new Error('This condition does not say which value to look at');
-  return { ...out, left: spec.left, op: spec.op, value: spec.value == null ? '' : String(spec.value), name: NAME.test(String(spec.name || '')) ? spec.name : 'the value' };
+  return { ...out, left: spec.left, op: spec.op, value: spec.value == null ? '' : String(spec.value), name: NAME.test(String(spec.name || '')) ? spec.name : 'the value', ...(spec.emptied && spec.emptied.value ? { emptied: spec.emptied } : {}) };
 }
 // Whether a value condition holds. `tools`: valueCompare.js's { compareValue, parseNumber,
 // evalNumberExpression } (each engine hands in its own copy of that mirror). Throws, in words
 // that hold no value, when the comparison cannot be made.
 export function judgeValueCondition(spec, tools) {
+  // Compared with a variable that is empty in this run (selectorVariables.js marks it).
+  if (spec.emptied && (spec.op === 'contains' || NUMBER_CONDITION_OPS.includes(spec.op))) throw new Error(`What ${spec.name} is compared with is empty in this run (the variable ${spec.emptied.value}), so the steps of the block are not run`);
   if (NUMBER_CONDITION_OPS.includes(spec.op)) {
     if (tools.parseNumber(spec.left) == null) throw new Error(`${spec.name} does not read as a number, so the steps of the block are not run`);
     if (tools.evalNumberExpression(spec.value) == null) throw new Error(`What ${spec.name} is compared with does not read as a number, so the steps of the block are not run`);

@@ -62,6 +62,26 @@ export function fillSelectors(selectors, variables) {
 // The settings of a step hold selectors too (what a list's items are, what a scan leaves out).
 const ONE = /^(?:selector|css|xpath|element\d?Selector|locator_value_\d)$/i;
 const SEVERAL = /^(?:selectors|locators|locatorValues|element\d?Selectors)$/;
+// A rule whose expected value, name, path or address was a variable that is empty in this run says so
+// (`emptied: { value: 'WORD' }`, markEmptied): the engine then fails it instead of comparing with nothing
+// (valueCompare.js emptiedReason). What a person left empty has no such mark.
+const RULE_FIELDS = ['value', 'name', 'headerName', 'path', 'which', 'urlPattern', 'requestBodyContains', 'responseBodyContains', 'expectedStatus'];
+const ANY_NAME = /\{\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*\}\}/;
+export function emptiedName(before, after) {
+  const m = typeof before === 'string' && typeof after === 'string' && after.trim() === '' ? ANY_NAME.exec(before) : null;
+  return m ? m[1] : null;
+}
+const isRule = (o, key) => typeof o.op === 'string' || typeof o.kind === 'string' || typeof o.urlPattern === 'string' || key === 'expectedCalls';
+// What is sent as it is (a request's body may hold "op" and "value" of its own), and locators, carry no mark.
+const NOT_RULES = new Set(['body', 'headers', 'code', 'other']);
+function markEmptied(before, after, key = '') {
+  if (NOT_RULES.has(key) || !before || !after || typeof before !== 'object') return after;
+  if (Array.isArray(before)) return before.length === after.length ? after.map((v, i) => markEmptied(before[i], v)) : after;
+  const out = Object.fromEntries(Object.entries(after).map(([k, v]) => [k, markEmptied(before[k], v, k)]));
+  const gone = isRule(before, key) ? RULE_FIELDS.filter(k => emptiedName(before[k], after[k])) : [];
+  return gone.length ? { ...out, emptied: { ...after.emptied, ...Object.fromEntries(gone.map(k => [k, emptiedName(before[k], after[k])])) } } : out;
+}
+
 export function fillNode(node, variables, text, key = '') {
   if (typeof node === 'string') return ONE.test(key) || key === 'ignore' ? fillSelector(node, variables) : text(node, variables);
   if (Array.isArray(node)) {
@@ -93,6 +113,9 @@ export function fillPlaces(action, variables = {}) {
   return out;
 }
 // The names those places use. `kept`: not those of a selector that is held back (it has none anyway).
+// The settings of a step, filled in and marked.
+export const fillSettings = (node, variables, text) => markEmptied(node, fillNode(node, variables, text));
+
 export function placeNames(action) {
   const out = new Set();
   const add = (text) => { for (const n of selectorNames(text)) out.add(n); };

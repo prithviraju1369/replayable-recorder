@@ -21,6 +21,28 @@ export const DATE_OPS = ['dateEquals', 'dateBefore', 'dateAfter'];
 export const VALUE_OPS = [...TEXT_OPS, ...NUMBER_OPS, ...DATE_OPS];
 export const OPS_WITHOUT_EXPECTED = ['empty', 'notEmpty'];
 
+// ── A variable that came out empty ───────────────────────────────────────────
+// Every text contains "", so "contains {{WORD}}" passes on any page when WORD is empty in the run.
+// Where a variable is filled in, a rule whose field held one and is blank afterwards is marked
+// `emptied: { value: 'WORD' }` (selectorVariables.js fillSettings). A rule left empty by the person has
+// no such mark and stays what it was.
+export const emptiedBy = (rule, field = 'value') => (rule && rule.emptied && typeof rule.emptied === 'object' && typeof rule.emptied[field] === 'string' ? rule.emptied[field] : null);
+export const emptiedNote = (name, what = 'compare with') => `the variable ${name} is empty in this run, so there is nothing to ${what}: give it a value`;
+// These still say something of an empty value: "is “”", "is not “”".
+const EMPTY_IS_AN_ANSWER = ['equals', 'notEquals', 'empty', 'notEmpty', 'exists', 'notExists'];
+// Why a rule cannot be judged because of an empty variable, or null when it can.
+export function emptiedReason(rule) {
+  const sought = emptiedBy(rule, 'name') || emptiedBy(rule, 'headerName') || emptiedBy(rule, 'path');
+  if (sought) return emptiedNote(sought, 'look for');
+  return emptiedBy(rule) && !EMPTY_IS_AN_ANSWER.includes((rule && rule.op) || 'equals') ? emptiedNote(emptiedBy(rule)) : null;
+}
+// The rule as the person wrote it: what a run keeps of it carries no mark.
+export function unmarked(rule) {
+  if (!rule || !rule.emptied) return rule;
+  const { emptied: _gone, ...plain } = rule;
+  return plain;
+}
+
 export const collapse = (s) => String(s == null ? '' : s).replace(/\s+/g, ' ').trim();
 export const clipText = (s, n = 120) => { const t = collapse(s); return t.length > n ? `${t.slice(0, n - 1)}…` : t; };
 
@@ -221,6 +243,14 @@ export function evalNumberExpression(expr) {
   return x == null ? null : numberOf(x);
 }
 
+// What a rule about a number ("exactly 3 items") is set against: the number itself, or a sum of
+// remembered ones ("2 + 1"). Null when it does not read as a number.
+export function expectedNumber(value) {
+  const n = Number(value);
+  return String(value == null ? '' : value).trim() !== '' && Number.isFinite(n) ? n : evalNumberExpression(value);
+}
+export const notANumber = (value) => `“${clipText(value, 60)}” does not read as a number`;
+
 // Two JavaScript numbers (what parseNumber gives), by the same rule: whole numbers exactly,
 // others also when only what binary arithmetic leaves behind lies between them.
 export function sameNumber(a, b) {
@@ -391,8 +421,9 @@ export function execPattern(pattern, text) {
 }
 
 // Does `actual` (what the page shows) satisfy `op` against `expected`?
-// → { passed, note? }: `note` says why it could not be compared ("“abc” does not read as a
-// number"), for the failure sentence.
+// → { passed, note?, unread? }: `note` says why it could not be compared ("“abc” does not read as a
+// number"), for the failure sentence; `unread` when that is so of what the page shows, not of what
+// the check expects.
 export function compareValue(op, actual, expected, options) {
   const dateOrder = (options && options.dateOrder) || 'mdy';
   const have = collapse(actual), want = collapse(expected);
@@ -414,7 +445,7 @@ export function compareValue(op, actual, expected, options) {
     // Both as they are written (exactNumber): whole numbers compare digit by digit.
     const a = exactNumber(have), b = exactExpression(expected);
     if (b == null) return { passed: false, note: `“${clipText(expected, 60)}” does not read as a number` };
-    if (a == null) return { passed: false, note: `“${clipText(have, 60)}” does not read as a number` };
+    if (a == null) return { passed: false, unread: true, note: `“${clipText(have, 60)}” does not read as a number` };
     const c = compareNumbers(a, b);
     const passed = op === 'numEquals' ? c === 0 : op === 'gt' ? c > 0 : op === 'gte' ? c >= 0 : op === 'lt' ? c < 0 : c <= 0;
     return { passed, actualNumber: numberOf(a), expectedNumber: numberOf(b) };
@@ -422,7 +453,7 @@ export function compareValue(op, actual, expected, options) {
   if (DATE_OPS.includes(op)) {
     const a = parseDate(have, dateOrder), b = parseDate(expected, dateOrder);
     if (!b) return { passed: false, note: `“${clipText(expected, 60)}” does not read as a date` };
-    if (!a) return { passed: false, note: `“${clipText(have, 60)}” does not read as a date` };
+    if (!a) return { passed: false, unread: true, note: `“${clipText(have, 60)}” does not read as a date` };
     const c = op === 'dateEquals' ? (a.day === b.day ? 0 : 1) : compareDates(a, b);
     return { passed: op === 'dateEquals' ? c === 0 : op === 'dateBefore' ? c < 0 : c > 0, actualDate: a, expectedDate: b };
   }
@@ -482,14 +513,16 @@ export function parsePageSpec(value) {
   if (typeof value === 'string') {
     try { spec = JSON.parse(value); } catch (e) { throw new Error('The settings of this check cannot be read (its value is not valid JSON)'); }
   }
-  if (aboutTag(spec)) return parseTagSpec(spec);
+  const why = emptiedBy(spec) || emptiedBy(spec, 'which');   // said instead of "does not say what"
+  const notSaid = (words) => new Error(why ? `This check cannot be made: ${emptiedNote(why)}` : words);
+  if (aboutTag(spec)) return parseTagSpec(spec, notSaid);
   // The page's TEXT takes a pattern only: a plain text that should be on the page is the
   // older "Text is on the page" step, which looks for visible text.
   // Or whether a plain text is on the page at all, hidden parts included (textInPage): `present`, `absent`.
   if (spec && spec.what === 'text' && (spec.op === 'matches' || spec.op === 'notMatches' || textThere(spec)) && collapse(spec.value) !== '') return spec;
   if (spec && spec.part != null && (spec.what !== 'address' || !PAGE_PARTS.includes(spec.part))) throw new Error('This check names a part of the address that there is not');
   if (spec && (spec.what === 'address' || spec.what === 'title') && (spec.op === 'empty' || spec.op === 'notEmpty')) return spec;
-  if (!spec || (spec.what !== 'address' && spec.what !== 'title') || !PAGE_OPS.includes(spec.op) || collapse(spec.value) === '') throw new Error('This check does not say what the page address or title should be');
+  if (!spec || (spec.what !== 'address' && spec.what !== 'title') || !PAGE_OPS.includes(spec.op) || collapse(spec.value) === '') throw notSaid('This check does not say what the page address or title should be');
   return spec;
 }
 // → { passed, actual }: `page` is { url, title } as the browser has them now, and for a
@@ -576,10 +609,10 @@ const tagAlone = (s) => /^(?:canonical|description)$/i.test(collapse(s.which));
 const tagItself = (s) => s.op === 'present' || s.op === 'absent';
 const TAG_BARE = ['present', 'absent', 'exists', 'notExists'];
 const isAddress = (read) => /^(?:src|href)$/i.test(String(read || ''));
-function parseTagSpec(spec) {
+function parseTagSpec(spec, notSaid) {
   if (!TAG_NAME.test(String(spec.tag || '')) || !TAG_OPS.includes(spec.op)) throw new Error('This check does not say which tag of the page to look at');
   if (!tagItself(spec) && !TAG_READ.test(String(spec.read || ''))) throw new Error('This check does not say what of the tag to look at');
-  if (!TAG_BARE.includes(spec.op) && collapse(spec.value) === '') throw new Error('This check does not say what the tag should have');
+  if ((!TAG_BARE.includes(spec.op) && collapse(spec.value) === '') || emptiedBy(spec, 'which')) throw notSaid('This check does not say what the tag should have');
   if (collapse(spec.which) !== '' && !TAG_WITH_WHICH.includes(String(spec.tag).toLowerCase())) throw new Error('This check names one of several tags in a way only a meta or a link tag has');
   return spec;
 }
