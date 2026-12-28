@@ -14,6 +14,9 @@ export function isValidName(name) { return /^[A-Z][A-Z0-9_]*$/.test(String(name 
 // Names a run already fills in by itself (backend lib/generatedValues.js): a remembered
 // value of the same name would be confusing to read.
 const GENERATED = /^(UNIQUE_EMAIL|UNIQUE_TEXT|RANDOM_NUMBER|TIMESTAMP|(TODAY|TOMORROW|YESTERDAY|IN_A_WEEK|IN_A_MONTH)(_MDY|_DMY)?)$/;
+// The names what is typed into a password, card or code field is kept under (ValueExtractor.js
+// secretFieldName): a value remembered as "password" would take the place of the real one.
+const SECRET_FIELD = /^([A-Z0-9_]*_)?PASSWORD$|^(CARD_NUMBER|CARD_SECURITY_CODE|ONE_TIME_CODE|PIN|SSN|API_KEY|SECRET|TOKEN)$/;
 export function nameProblem(name, taken = []) {
   if (!String(name || '').trim()) return 'Give it a name.';
   if (!isValidName(name)) return 'Capital letters, digits and _ only, starting with a letter.';
@@ -23,6 +26,7 @@ export function nameProblem(name, taken = []) {
 }
 export function uniqueName(base, taken = []) {
   const root = normalizeName(base) || 'VALUE';
+  if (SECRET_FIELD.test(root)) return uniqueName(`${root}_SHOWN`, taken);
   if (!taken.includes(root) && !GENERATED.test(root)) return root;
   for (let i = 2; i < 100; i++) if (!taken.includes(`${root}_${i}`)) return `${root}_${i}`;
   return `${root}_${Date.now() % 10000}`;
@@ -136,6 +140,10 @@ export function labelFromName(name) {
 // What to suggest: the words the page gives the value ("Item total"), in lower case; a
 // count shown on something named ("Cart, 1 items") is "<thing> count"; otherwise "value".
 export function suggestLabel(el, opts = {}) {
+  const label = labelOnPage(el, opts);
+  return SECRET_FIELD.test(normalizeName(label)) ? `${label} shown` : label;
+}
+function labelOnPage(el, opts) {
   let aria = '';
   try { const holder = el && el.closest ? el.closest('[aria-label]') : null; aria = holder ? String(holder.getAttribute('aria-label') || '') : ''; } catch { aria = ''; }
   const own = el ? String(el.textContent || '').trim() : '';
@@ -165,6 +173,7 @@ export function labelProblem(label, taken = []) {
   const name = normalizeName(said);
   if (!name || !isValidName(name)) return 'Use letters and digits, starting with a letter, for example “cart count”.';
   if (GENERATED.test(name)) return 'That name is one a run fills in by itself. Give it another name.';
+  if (SECRET_FIELD.test(name)) return `“${labelFromName(name)}” is what the recorder calls a value typed into such a field. Give this one another name, for example “${labelFromName(name)} shown”.`;
   if ((taken || []).includes(name)) return `You already remembered a value as “${labelFromName(name)}”. Give this one another name.`;
   return '';
 }

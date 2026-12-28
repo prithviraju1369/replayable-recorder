@@ -745,7 +745,8 @@ export function createBrowserRunner(deps) {
       if (action.action_type !== 'navigate') { const away = await offAgreedSite(tabId); if (away) throw offSiteError(away); }
       // Answers for the dialog steps right after this one are armed before it runs
       // (a navigate arms once its page has loaded).
-      if (action.action_type !== 'dialog') await beginStepDialogs(tabId, dialogLookahead(withRemembered(live, live.indexOf(actions[i])), live.indexOf(actions[i])), action.action_type !== 'navigate');
+      // A condition asks nothing itself: what the step before it opened is still for the dialog step to come.
+      if (action.action_type !== 'dialog' && action.action_type !== 'condition') await beginStepDialogs(tabId, dialogLookahead(withRemembered(live, live.indexOf(actions[i])), live.indexOf(actions[i])), action.action_type !== 'navigate');
       if (action.action_type === 'navigate') {
         await sendProgress(tabId, { index: i + 1, total: actions.length, actionType: action.action_type });
         handlerResult = await navigate(tabId, action.url, action.value);

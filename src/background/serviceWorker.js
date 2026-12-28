@@ -185,12 +185,18 @@ function replaceBuffered(idx, event) {
 // must not be attributed to a later click). Bounded; entries are removed on completion.
 const requestStarts = new Map();
 const MAX_REQUEST_STARTS = 2000;
+// Of those, the ones not answered yet, with their tab: a list check asks whether the next page of the
+// list is still on its way (OPEN_REQUESTS), which the page itself cannot see.
+const openRequests = new Map();
 function noteRequestStart(details) {
+  if (details.type !== 'ping') openRequests.set(String(details.requestId), { tabId: details.tabId, at: details.timeStamp });
+  if (openRequests.size > MAX_REQUEST_STARTS) openRequests.delete(openRequests.keys().next().value);
   requestStarts.set(String(details.requestId), details.timeStamp);
   if (requestStarts.size > MAX_REQUEST_STARTS) requestStarts.delete(requestStarts.keys().next().value);
 }
 function takeRequestStart(requestId) {
   const id = String(requestId);
+  openRequests.delete(id);
   const ts = requestStarts.get(id);
   requestStarts.delete(id);
   return ts ?? null;
@@ -729,6 +735,8 @@ const OVERLAY_FONT_PATH = 'fonts/inter-latin-wght-normal.woff2';
 let overlayFontBase64 = null;
 
 const messageHandlers = {
+  // How many requests the asking page made within a second of `since` (a press) have no answer yet.
+  OPEN_REQUESTS: ({ since }, sender) => ({ open: [...openRequests.values()].filter(r => r.tabId === sender?.tab?.id && r.at >= since - 50 && r.at < since + 1500).length }),
   // "Copy an element": the popup starts it for the tab the person looks at.
   async COPY_ELEMENT_START(message) { return startCopyElement(message.tabId); },
   // An element inside a frame: the page it is on, and how to find the frame again.
@@ -1463,6 +1471,7 @@ async function noteDownload(tabId, download) {
 }
 
 async function onRequestCompleted(details) {
+    openRequests.delete(String(details.requestId));
     if (details.type !== 'xmlhttprequest' && details.type !== 'fetch' && details.type !== 'ping') return;
     if (details.url.startsWith('chrome-extension://')) return;
     const { capturing, tabId } = await getCaptureState();
@@ -1484,6 +1493,7 @@ async function onRequestCompleted(details) {
 }
 
 async function onRequestFailed(details) {
+    openRequests.delete(String(details.requestId));
     if (details.type !== 'xmlhttprequest' && details.type !== 'fetch') return;
     const { capturing, tabId } = await getCaptureState();
     if (!capturing || details.tabId !== tabId || isOwnTraffic(details.url)) return;

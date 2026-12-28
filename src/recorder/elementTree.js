@@ -434,6 +434,21 @@ export function itemAround(el) {
 // cart sauce labs backpack”" (usability review, 2026-12-06). null when it shows no words
 // of its own (the step is then named from how it is found, as before) and for a field
 // (named by its label already).
+// The words on a button or link that carries a little number ("Basket" with a badge "1" beside it read
+// "Click “Basket1”"): the number is what is in the basket today, not part of its name. Only a small
+// element of its own that holds nothing but a number and is made as a badge or counter; any other
+// ("EU" and "42" on a size button) belongs to the name.
+const COUNTER = /badge|count|bubble|\bqty\b|quantity|pill/i;
+function wordsWithoutBadge(el) {
+  const full = fullText(el);
+  for (const b of Array.from(el.querySelectorAll?.('span, sup, small, b, strong, em, i, div') || [])) {
+    const n = fullText(b);
+    if (!/^\(?\d{1,4}\+?\)?$/.test(n) || !COUNTER.test(`${b.getAttribute('class') || ''} ${b.id || ''} ${b.getAttribute('data-testid') || ''}`) || !full.endsWith(n)) continue;
+    const rest = full.slice(0, -n.length).trim();
+    if (/[^\W\d_]{2,}/.test(rest)) return rest;
+  }
+  return full;
+}
 export function actedName(el) {
   if (!el || el.nodeType !== 1 || !el.getAttribute || isField(el)) return null;
   let label = '';
@@ -442,6 +457,7 @@ export function actedName(el) {
   // the step is "Click “Cart”" whatever the cart holds when the test runs.
   const spoken = el.getAttribute('aria-label');
   if (label && spoken && spoken.trim() && label === clip(spoken)) label = clip(withoutCount(spoken));
+  if (label && label === clip(fullText(el))) label = clip(wordsWithoutBadge(el));
   if (!label) return null;
   let within = '';
   try { within = contextName(el); } catch { within = ''; }

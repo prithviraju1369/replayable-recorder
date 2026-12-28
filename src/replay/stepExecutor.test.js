@@ -853,6 +853,20 @@ describe('assert-list', () => {
     assert.equal(r.ok, true, r.error);
     assert.equal(r.visualComparison.pages, 1);
   });
+  test('a next page nothing answered yet, with no sign of loading, is told and not taken for the end', async () => {
+    catalog(['Apron', 'Blanket'], { stuck: true });
+    const real = global.chrome.runtime.sendMessage;
+    const answer = (open) => { global.chrome.runtime.sendMessage = async (m) => (m.type === 'OPEN_REQUESTS' ? { open } : { ok: false }); };
+    try {
+      answer(1);
+      const slow = await executeStep(products([{ kind: 'count', op: 'equals', value: 2 }], pages()), { stepToken: 't5', listSlowMs: 0 });
+      assert.equal(slow.warned, true, slow.error);
+      assert.match(slow.warning, /Only the first page was checked\. Page 2: it had not loaded after 15 s/);
+      answer(0);
+      const end = await executeStep(products([{ kind: 'count', op: 'equals', value: 2 }], pages()), { stepToken: 't6' });
+      assert.equal(end.ok && !end.warned, true, end.error || end.warning);
+    } finally { global.chrome.runtime.sendMessage = real; }
+  });
   test('a page that LOADS the next items: the step sent again goes on from what the pages before held', async () => {
     // What storage would hold after two loaded pages; this page is the third and last.
     const store = {};

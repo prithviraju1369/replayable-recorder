@@ -87,3 +87,12 @@ test('the name a person reads is never a name from the site\'s code', async () =
   assert.equal(suggestLabel(d.getElementById('p')), 'value', 'the name shown to the person does not: the card then says what it is and whose');
   assert.equal(suggestLabel(d.getElementById('t')), 'total');
 });
+
+test('a remembered value does not take the name of a password field', async () => {
+  const { labelProblem, nameProblem, uniqueName } = await import('./remember.js');
+  assert.match(labelProblem('password'), /what the recorder calls a value typed into such a field.*“password shown”/);
+  for (const n of ['NEW_PASSWORD', 'TOKEN', 'PIN']) assert.notEqual(labelProblem(n.toLowerCase()), '', n);
+  for (const n of ['password shown', 'pin length', 'order', 'token count']) assert.equal(labelProblem(n), '', n);
+  assert.equal(uniqueName('Password'), 'PASSWORD_SHOWN');
+  assert.equal(nameProblem('ORDER'), null);
+});

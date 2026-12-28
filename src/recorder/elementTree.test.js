@@ -419,3 +419,11 @@ test('a value remembered earlier is offered near the top: "It is the same as …
   // A text of another kind: nothing about the remembered price.
   assert.equal(factOptions(d.getElementById('words'), { remembered }).options.some(o => /^text:[A-Z]/.test(o.id)), false);
 });
+
+test('a button with a little number on it is named without the number', async () => {
+  const { actedName } = await import('./elementTree.js');
+  const { window } = new JSDOM(`<body><a id="a" href="#">Basket<span class="cart-count">1</span></a><button id="b">EU<span>42</span></button>
+    <button id="c"><span class="badge">3</span></button><a id="d" href="#">Inbox <sup data-testid="unread-badge">(12)</sup></a></body>`);
+  const label = (id) => actedName(window.document.getElementById(id))?.label;
+  assert.deepEqual(['a', 'b', 'c', 'd'].map(label), ['Basket', 'EU42', '3', 'Inbox']);
+});

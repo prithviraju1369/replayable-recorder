@@ -37,6 +37,26 @@ const BARE_DETAIL = new Set(['visual-check', 'spacing-check', 'assert-element-vi
 const cutAtWord = (t, n) => { const head = t.slice(0, n - 1), at = head.lastIndexOf(' '); return `${(/\s/.test(t[n - 1] || '') || at < Math.max(8, Math.floor(n / 2)) ? head : head.slice(0, at)).replace(/[\s,;:.\-–(]+$/, '')}…`; };
 const clip = (s, n = 40) => { const t = String(s ?? '').replace(/\s+/g, ' ').trim(); return t.length > n ? cutAtWord(t, n) : t; };
 const pathOf = (url) => { try { const u = new URL(url); return (u.pathname === '/' ? u.host : u.host + u.pathname); } catch { return String(url || ''); } };
+// The address a step opens, with what follows "?" and "#": two steps that differ only there read the
+// same before. Step names go into reports and bugs that others read, so a value is shown only under a
+// name known to be harmless, when it is short and plain; of any other only the name is said ("?ticket=…").
+const OPEN_NAMES = new Set(['page', 'p', 'tab', 'view', 'sort', 'sortby', 'sort_by', 'order', 'orderby', 'order_by', 'dir', 'direction', 'lang', 'language', 'locale', 'country', 'currency', 'category', 'filter', 'color', 'colour', 'size', 'limit', 'per_page', 'pagesize', 'mode', 'theme', 'step', 'section']);
+function queryShown(search) {
+  const parts = search.slice(1).split('&').filter(Boolean).map((part) => {
+    const at = part.indexOf('='), name = at < 0 ? '' : part.slice(0, at);
+    if (!/^[A-Za-z][\w.-]{0,23}$/.test(name)) return '…';
+    const value = part.slice(at + 1);
+    return OPEN_NAMES.has(name.toLowerCase()) && /^[\w.,+-]{0,20}$/.test(value) ? part : `${name}=…`;
+  });
+  const said = parts.join('&');
+  return !parts.length ? '' : said.length > 60 ? '?…' : `?${said}`;
+}
+const hashShown = (hash) => (hash.length < 2 ? '' : /^#[a-z][a-z-]{0,23}$/i.test(hash) || /^#(\/[a-z][a-z-]{0,19}){1,3}\/?$/i.test(hash) ? hash : '#…');
+export function addressOf(url) {
+  let u; try { u = new URL(url); } catch { return String(url || ''); }
+  const more = queryShown(u.search) + hashShown(u.hash);
+  return more ? u.host + u.pathname + more : pathOf(url);
+}
 
 // The last step of an XPath (the element itself, after the landmarks that lead to it):
 // `//main[.//h2[…='Linen shirt']]//button[@data-testid='add']` → `button[@data-testid='add']`.
@@ -389,10 +409,11 @@ export function describeStep(a = {}, opts = null) {
   const locators = (Array.isArray(a.locatorValues) ? a.locatorValues : [1, 2, 3, 4, 5, 6, 7].map(i => a[`locator_value_${i}`])).filter(Boolean);
   const vcd = a.visual_check_data || a.visualCheckData || null;
   let detail = null;
-  if (type === 'navigate') detail = pathOf(a.value && /^https?:/.test(a.value) ? a.value : a.url);
+  if (type === 'navigate') detail = addressOf(a.value && /^https?:/.test(a.value) ? a.value : a.url);
   // The recorder's own step after a click whose page took long to come: said as automatic,
-  // never as something the person did ("Arrive on …" read like a thing to do).
-  else if (type === 'wait-for-url') detail = `${a.value && !/^https?:/.test(a.value) ? clip(a.value, 48) : pathOf(a.value && /^https?:/.test(a.value) ? a.value : a.url)} (automatic)`;
+  // never as something the person did ("Arrive on …" read like a thing to do). One a person added
+  // has no recorded address.
+  else if (type === 'wait-for-url') detail = `${a.value && !/^https?:/.test(a.value) ? clip(a.value, 48) : pathOf(a.value && /^https?:/.test(a.value) ? a.value : a.url)}${a.url ? ' (automatic)' : ''}`;
   else if (type === 'fill') detail = a.value ? `“${clip(a.value, 28)}”` : null;
   else if (type === 'press') detail = a.value ? keyWords(a.value) : null;
   else if (type === 'assert-url-contains' || type === 'assert-text-visible' || type === 'assert-text-not-visible') detail = a.value ? clip(a.value, 32) : null;

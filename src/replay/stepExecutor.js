@@ -1113,6 +1113,11 @@ async function compareValuesCheck(action) {
   throw Object.assign(new Error(compareFailureMessage(spec, judged)), { locatorLog, details: compareDetails(spec, judged) });
 }
 
+// Requests this page made at `since` that nothing answered yet, as the extension's background sees
+// them; NaN when it does not say.
+async function requestsOpen(since) {
+  try { return Number((await chrome.runtime.sendMessage({ type: 'OPEN_REQUESTS', since }))?.open ?? NaN); } catch { return NaN; }
+}
 async function listCheck(action, ctx) {
   const spec = parseListSpec(action.value);
   if (listIsEach(spec)) return eachValueCheck(action, spec);
@@ -1199,10 +1204,11 @@ async function listCheck(action, ctx) {
       more = null;
       if (Date.now() < until) continue;
       turn = readPageTurn(pressedAt);
-      waiting = leaving || turn.busy > busyBefore;
-      // A request that is still open cannot be seen from in here: with none answered yet, a
-      // button that can still be pressed gets the longer wait too.
-      const maybe = turn.done === 0 && button.el.isConnected && canPress(button.el);
+      const open = await requestsOpen(pressedAt);
+      waiting = leaving || turn.busy > busyBefore
+        || open > 0;
+      // Not known: with none answered yet, a button that can still be pressed gets the longer wait too.
+      const maybe = Number.isNaN(open) && turn.done === 0 && button.el.isConnected && canPress(button.el);
       if (!(waiting || maybe) || Date.now() >= pressedAt + (ctx?.listSlowMs ?? LIST_SLOW_PAGE_MS) || judgePageTurn({ turn, waiting, items: shown })?.failed) break;
     }
     window.removeEventListener('beforeunload', onLeave);

@@ -33,7 +33,11 @@ export function dialogLookahead(actions, index) {
   const out = [];
   for (let i = index + 1; i < actions.length; i++) {
     const a = actions[i];
-    if ((a.action_type ?? a.actionType) !== 'dialog') break;
+    const type = a.action_type ?? a.actionType;
+    // The start of an "only if": the question comes before the condition is looked at, so the answer
+    // inside the block is ready too (until 2026-12-28 it was turned down, and its step always failed).
+    if (type === 'condition') continue;
+    if (type !== 'dialog') break;
     try { out.push(parseDialogSpec(a)); } catch { break; }
   }
   return out;
