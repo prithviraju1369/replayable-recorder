@@ -525,13 +525,17 @@ export function countedName(name) {
   else if (n !== 1 && !/s$/.test(noun)) noun += 's';
   return `${m[1].trim().toLowerCase()} (${n} ${noun})`;
 }
+// A part of the page's frame is no owner: the basket's number was "the number on the main", after the menu's name.
+const LANDMARK = /^(nav|main|header|footer|aside|navigation|banner|contentinfo|complementary)$/;
 export function ownerName(el) {
   for (let a = el && el.parentElement, i = 0; a && i < 3; a = a.parentElement, i++) {
     const tag = tagName(a);
-    if (tag === 'body' || tag === 'html') break;
+    if (tag === 'body' || tag === 'html' || LANDMARK.test(tag) || LANDMARK.test(a.getAttribute?.('role') || '')) break;
     const said = (a.getAttribute && (a.getAttribute('aria-label') || a.getAttribute('title'))) || '';
     const words = withoutCount(said);
     if (words && words.length <= 30 && /[^\W\d_]{2,}/.test(words) && !/\d/.test(words)) return clip(words);
+    // A link or button without a spoken name: its own words ("Basket" beside the number 1).
+    if (/^(a|button)$/.test(tag)) { const own = wordsWithoutBadge(a); return own.length <= 30 && /[^\W\d_]{2,}/.test(own) && !/\d/.test(own) ? clip(own) : ''; }
   }
   return '';
 }

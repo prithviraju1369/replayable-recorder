@@ -655,7 +655,7 @@ function NotCalledPatternForm({ onCancel, onSubmit }) {
         <select value={method} onChange={e => setMethod(e.target.value)} style={{ ...selectStyle, flex: '0 0 auto' }} title="What the page would be doing (the kind of request), or anything" aria-label="What the page would be doing">
           {METHODS.map(m => <option key={m} value={m} title={m || undefined}>{({ '': 'anything', GET: 'asking for it', POST: 'sending it', PUT: 'saving it', PATCH: 'changing it', DELETE: 'deleting it' })[m]}</option>)}
         </select>
-        <input value={pattern} onChange={e => setPattern(e.target.value)} placeholder="*/api/orders/*/delete*" style={{ ...inlineInputStyle, margin: 0, flex: 1 }} />
+        <input value={pattern} onChange={e => setPattern(e.target.value)} placeholder="*/api/orders/*/delete*" style={{ ...inlineInputStyle, margin: 0, flex: 1, minWidth: 0 }} aria-label="The address that must never be contacted" />
       </div>
       <div style={{ display: 'flex', gap: '6px', justifyContent: 'flex-end' }}>
         <button style={{ ...secondaryButtonStyle, height: '26px' }} onClick={onCancel}>Cancel</button>
@@ -771,7 +771,7 @@ function CheckCard({ check, event, paths, onChange, onRemove, technical: showAll
 
 function FilterChip({ children, active, onClick }) {
   return (
-    <button onClick={onClick} aria-pressed={active} style={{
+    <button onClick={onClick} aria-pressed={active} style={{ whiteSpace: 'nowrap', flexShrink: 0,
       background: active ? chrome.accentSoft : 'transparent',
       border: `1px solid ${active ? alpha(T.brand[400], 0.4) : chrome.borderStrong}`,
       color: active ? chrome.accentText : chrome.muted,
@@ -905,6 +905,7 @@ const searchRowStyle = {
 };
 
 const chipRowStyle = {
+  flexWrap: 'wrap',
   padding: '4px 12px 10px',
   borderBottom: `1px solid ${chrome.border}`,
   display: 'flex',
@@ -934,7 +935,7 @@ const wideModalStyle = {
 };
 
 const selectStyle = {
-  background: chrome.deep, border: `1px solid ${chrome.borderStrong}`, color: T.neutral[200],
+  width: 'auto', background: chrome.deep, border: `1px solid ${chrome.borderStrong}`, color: T.neutral[200],
   borderRadius: radius.sm, height: '28px', padding: '0 6px', fontSize: '11px', flex: 1,
   cursor: 'pointer', fontFamily: fontStack, colorScheme: 'dark',
 };

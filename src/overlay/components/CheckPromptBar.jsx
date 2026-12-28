@@ -32,7 +32,7 @@ function pageDefault(what, op) {
   } catch { return ''; }
 }
 // (the text as it reads now is typed or pasted; a click on the page records "this text" at once)
-const selectStyle = { height: '30px', background: chrome.raised, color: chrome.text, border: `1px solid ${chrome.borderStrong}`, borderRadius: radius.sm, fontSize: font.size.sm, padding: '0 4px', flexShrink: 0 };
+const selectStyle = { width: 'auto', height: '30px', background: chrome.raised, color: chrome.text, border: `1px solid ${chrome.borderStrong}`, borderRadius: radius.sm, fontSize: font.size.sm, padding: '0 4px', flexShrink: 0 };
 
 export default function CheckPromptBar({ activeCheck, addedCount, onDone, onSubmitText, onSubmitUrl, onSubmitPage, onAction }) {
   const prompt = PROMPTS[activeCheck?.kind];

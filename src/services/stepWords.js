@@ -280,6 +280,11 @@ export function otherSiteOf(spec = {}, pageUrl = '') {
   const named = m[1].replace(/^\*\./, '');
   return page && siteOfHost(named) !== siteOfHost(page) ? plain(named) : '';
 }
+// How many times it should happen, after callWords: " exactly 1 time", " at least 2 times"; '' when the check does not ask.
+export function timesWords(spec) {
+  const e = (spec || {}).expectedCalls, n = e && String(e.value ?? '').trim() !== '' ? Number(e.value) : NaN;
+  return Number.isFinite(n) ? ` ${({ gte: 'at least', lte: 'at most' })[e.op] || 'exactly'} ${n} time${n === 1 ? '' : 's'}` : '';
+}
 export function callWords(spec = {}, pageUrl = '') {
   const named = requestName(spec.urlPattern || spec.url);
   const other = otherSiteOf(spec, pageUrl);
@@ -420,7 +425,7 @@ export function describeStep(a = {}, opts = null) {
   // "Check that “Add to cart” is shown" / "is not shown": never "visible" or "hidden".
   else if (type === 'assert-element-visible' || type === 'assert-element-not-visible') detail = checkSaid(a);
   else if (type === 'assert-network-request' || type === 'assert-network-not-called') {
-    try { detail = callWords(JSON.parse(a.value || '{}') || {}, a.url || ''); } catch { detail = 'the page contacts the server'; }
+    try { const spec = JSON.parse(a.value || '{}') || {}; detail = `${callWords(spec, a.url || '')}${timesWords(spec)}`; } catch { detail = 'the page contacts the server'; }
   } else if (type === 'assert-accessible') {
     let spec = {};
     try { spec = JSON.parse(a.value || '{}') || {}; } catch { spec = {}; }
@@ -589,6 +594,11 @@ export function ruleSignature(r = {}) {
 export function saidRule(rule, says) {
   return { ...rule, says, saysFor: ruleSignature(rule) };
 }
+// aria-current says which of several is the current one: "is marked as the current page", never "Current is “page”".
+function currentWords(value) {
+  const v = String(value ?? '').trim().toLowerCase();
+  return ['page', 'step', 'location', 'date', 'time'].includes(v) ? `marked as the current ${v}` : v === 'true' ? 'marked as the current one' : '';
+}
 export function elementRuleWords(r = {}) {
   // A rule that says in words what it is about ("shows 3 of 5 stars": the page keeps the
   // number in a style name or a spoken label, which no person reads).
@@ -599,6 +609,8 @@ export function elementRuleWords(r = {}) {
   const shown = (n, v) => (/^aria-/.test(String(n)) && (v === 'true' || v === 'false') ? (v === 'true' ? 'yes' : 'no') : String(v ?? ''));
   const states = { enabled: 'can be clicked', disabled: 'cannot be clicked', checked: 'is ticked', unchecked: 'is not ticked', visible: 'is shown', hidden: 'is on the page but not shown', focused: 'has keyboard focus', notFocused: 'does not have keyboard focus', inView: 'can be seen without scrolling', notInView: 'cannot be seen without scrolling', wholeInView: 'fits wholly inside the window', scrolls: 'scrolls up and down', notScrolls: 'does not scroll up and down', present: 'is on the page (shown or hidden)', absent: 'is not on the page at all' };
   if (r.kind === 'class') return r.present === false ? `does not have class “${r.name}”` : `has class “${r.name}”`;
+  const current = r.kind === 'attribute' && r.name === 'aria-current' && (r.op === 'equals' || r.op === 'notEquals') ? currentWords(r.value) : '';
+  if (current) return `is ${r.op === 'notEquals' ? 'not ' : ''}${current}`;
   if (r.kind === 'attribute') return r.op === 'exists' ? `has the attribute “${r.name}”` : r.op === 'notExists' ? `does not have the attribute “${r.name}”` : r.op === 'notEquals' ? `${label(r.name)} is not “${shown(r.name, r.value)}”` : r.op === 'notContains' ? `${label(r.name)} does not contain “${shown(r.name, r.value)}”` : r.op === 'matches' ? `${label(r.name)} matches the pattern ${shown(r.name, r.value)}` : `${label(r.name)} ${r.op === 'contains' ? 'contains' : 'is'} “${shown(r.name, r.value)}”`;
   // Against another element: "height is less than the height of “Cart panel”", "says the same as “Total”".
   if (r.against === 'element' && r.other && (r.kind === 'size' || r.kind === 'text')) {
@@ -1001,7 +1013,7 @@ export function ordinal(n) {
 // has just added a check reads what it SAYS: "the page does not say “Sold out”", "the page
 // address contains /cart.html", "the button “Checkout” is shown". Never a tag or a name from
 // the site's code. Usability review, 2026-12-06.
-const SECRET_WORDS = [[/PASS(WORD|CODE)?|PWD/, 'password'], [/CARD|CC_?NUM/, 'card number'], [/CVV|CVC|SECURITY/, 'security code'], [/OTP|ONE_?TIME|CODE/, 'code'], [/TOKEN|SECRET|KEY/, 'secret']];
+const SECRET_WORDS = [[/PASS(WORD|CODE)?|PWD/, 'password'], [/CVV|CVC|SECURITY/, 'security code'], [/CARD|CC_?NUM/, 'card number'], [/OTP|ONE_?TIME|CODE/, 'code'], [/TOKEN|SECRET|KEY/, 'secret']];
 // "{{PASSWORD}}" → "the saved password"; null for anything that is not one saved name alone.
 export function savedValueWords(value) {
   const m = String(value == null ? '' : value).match(/^\{\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*\}\}$/);
@@ -1033,7 +1045,7 @@ export function checkSaid(a = {}) {
     case 'assert-page-health': return healthSentence(parse(), { all: true });
     case 'assert-looks-same': return looksSentence(parse(), locators.length ? (targetName(locators) || 'this part') : '');
     case 'assert-accessible': { const s = parse(); return `${s.target || 'the page'} has no accessibility problems`; }
-    case 'assert-network-request': { const s = parse(); const rules = callRulesWords(s.checks); return `${callWords(s, a.url || '')}${rules.length ? ` and ${rules.length <= 2 ? rules.join(' and ') : `${rules[0]}, ${rules[1]} and ${rules.length - 2} more rules`}` : ''}`; }
+    case 'assert-network-request': { const s = parse(); const rules = callRulesWords(s.checks); return `${callWords(s, a.url || '')}${timesWords(s)}${rules.length ? ` and ${rules.length <= 2 ? rules.join(' and ') : `${rules[0]}, ${rules[1]} and ${rules.length - 2} more rules`}` : ''}`; }
     case 'assert-network-not-called': return `it never happens that ${callWords(parse(), a.url || '')}`;
     case 'download': return downloadSentence(parse(), { all: true });
     // The same words as the step's name on the test page (designSentence, spacingSentence).

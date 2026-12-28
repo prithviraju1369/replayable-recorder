@@ -37,6 +37,8 @@ const RUN_SITES_KEY = 'browserRunSites';   // { who, hosts }: sites a browser ru
 const whoOf = (key) => (key ? String(key).slice(-12) : null);
 const RECENT_LIMIT = 5;
 const LIVE_STEPS = 4;
+// The project has a Figma token saved (a project no longer has a file of its own).
+const figmaReady = (p) => p?.figma?.configured === true || p?.figma?.tokenSaved === true;
 
 // The credential stored as `backendApiKey` is either a user token obtained through the
 // dashboard's /connect hand-off (7-day JWT; the same sign-in page as the web app, so
@@ -1147,7 +1149,7 @@ function Popup() {
             <span>Saves to <strong>{selectedProject.name}</strong></span>
             {/* Said only when there is a design: "No Figma design linked" read as something
                 missing to people who never use Figma (usability review, 2026-12-06). */}
-            {selectedProject.figma_file_key && <span className="chip chip-success"><span className="chip-dot" aria-hidden="true" />Figma design linked</span>}
+            {figmaReady(selectedProject) && <span className="chip chip-success"><span className="chip-dot" aria-hidden="true" />Figma connected</span>}
           </div>
         )}
       </section>
@@ -1322,7 +1324,7 @@ function Switcher({ open, onOpenChange, account, projects, selected, onSelect, o
             <div className="menu-scroll">
               {projects.map(p => (
                 <button key={p.id} type="button" role="menuitemradio" aria-checked={p.id === selected?.id} className="menu-item" onClick={() => onSelect(p)} title={p.description || undefined}>
-                  <span className={`menu-dot${p.figma_file_key ? ' has-figma' : ''}`} aria-hidden="true" />
+                  <span className={`menu-dot${figmaReady(p) ? ' has-figma' : ''}`} aria-hidden="true" />
                   <span className="menu-item-text">
                     <span>{p.name}</span>
                     {p.description && <span className="menu-item-sub">{p.description}</span>}

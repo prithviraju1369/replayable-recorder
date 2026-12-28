@@ -338,6 +338,11 @@ export function valueSubject(rule) {
 }
 
 // One rule in words: "has class “is-active”", "State is “open”", "3 like this on the page".
+// aria-current says which of several is the current one: "is marked as the current page", never "Current is “page”".
+function currentWords(value) {
+  const v = String(value ?? '').trim().toLowerCase();
+  return ['page', 'step', 'location', 'date', 'time'].includes(v) ? `marked as the current ${v}` : v === 'true' ? 'marked as the current one' : '';
+}
 export function ruleWords(rule) {
   const r = rule || {};
   if (r.kind === 'class') return r.present === false ? `does not have class “${r.name}”` : `has class “${r.name}”`;
@@ -345,6 +350,8 @@ export function ruleWords(rule) {
     const label = attributeLabel(r.name);
     const shown = attributeValueLabel(r.name, r.value);
     if (r.op === 'exists') return `has the attribute “${r.name}”`;
+    const current = r.name === 'aria-current' && (r.op === 'equals' || r.op === 'notEquals') ? currentWords(r.value) : '';
+    if (current) return `is ${r.op === 'notEquals' ? 'not ' : ''}${current}`;
     if (r.op === 'notExists') return `does not have the attribute “${r.name}”`;
     if (r.op === 'notEquals') return `${label} is not “${shown}”`;
     if (r.op === 'notContains') return `${label} does not contain “${shown}”`;
@@ -551,6 +558,8 @@ export function ruleFailure(rule, actual) {
     if (r.op === 'exists') return `it should have the attribute “${r.name}”`;
     if (r.op === 'notExists') return `it should not have the attribute “${r.name}” (${actual})`;
     const shown = attributeValueLabel(r.name, r.value);
+    const current = r.name === 'aria-current' && (r.op === 'equals' || r.op === 'notEquals') ? currentWords(r.value) : '';
+    if (current) return `it should ${r.op === 'notEquals' ? 'not ' : ''}be ${current} (${actual})`;
     if (r.op === 'matches') return `${label} should match ${shown} (${actual})`;
     return `${label} should ${{ contains: 'contain', notContains: 'not contain', notEquals: 'not be' }[r.op] || 'be'} “${shown}” (${actual})`;
   }

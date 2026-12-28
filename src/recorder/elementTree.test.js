@@ -427,3 +427,10 @@ test('a button with a little number on it is named without the number', async ()
   const label = (id) => actedName(window.document.getElementById(id))?.label;
   assert.deepEqual(['a', 'b', 'c', 'd'].map(label), ['Basket', 'EU42', '3', 'Inbox']);
 });
+
+test('the number beside a link’s own word is the link’s, never the menu’s around it', async () => {
+  const { plainTarget } = await import('./elementTree.js');
+  const { window } = new JSDOM(`<body><nav aria-label="Main"><a href="#">Basket<span id="a" class="badge">1</span></a><span><b id="b">7</b></span></nav></body>`);
+  assert.equal(plainTarget(window.document.getElementById('a')), 'the number on the basket');
+  assert.doesNotMatch(plainTarget(window.document.getElementById('b')), /main/i);
+});

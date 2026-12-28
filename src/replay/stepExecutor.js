@@ -71,6 +71,8 @@ export function isVisible(el) {
   if (el.closest(EXTENSION_UI)) return false;
   const cs = getComputedStyle(el);
   if (cs.visibility === 'hidden' || cs.display === 'none') return false;
+  // What a closed section (<details>) holds has a size and is not shown; Playwright says so too.
+  if (typeof el.checkVisibility === 'function' && !el.checkVisibility()) return false;
   const rect = el.getBoundingClientRect();
   return rect.width > 0 && rect.height > 0;
 }
@@ -654,6 +656,7 @@ export function findVisibleText(text) {
   const skip = (el) => !!TEXT_SKIP[el.tagName] || !!el.closest(EXTENSION_UI);
   const elements = allElementsDeep(document.body).filter(el => !skip(el));
   for (const el of elements) {
+    if (el.tagName === 'DETAILS' && !el.open) continue;   // its own words are in the closed part; its heading is an element
     const own = Array.from(el.childNodes).filter(n => n.nodeType === Node.TEXT_NODE).map(n => n.textContent).join(' ');
     const haystack = normalize(own) || (el.tagName === 'INPUT' && ['submit', 'button', 'reset'].includes(el.type) ? normalize(el.value) : '');
     if (haystack.includes(needle) && isVisible(el)) return el;

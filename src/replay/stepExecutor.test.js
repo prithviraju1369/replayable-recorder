@@ -138,6 +138,10 @@ describe('assertions', () => {
     assert.equal(r.ok, true); assert.equal(r.selectorUsed, 'text=confirmed');
     const absent = await executeStep(act({ action_type: 'assert-text-not-visible', value: 'confirmed' }));
     assert.equal(absent.ok, false); assert.match(absent.error, /^The text “confirmed” is still on the page$/);
+    document.body.innerHTML = '<details><summary>Delivery</summary>Within 30 days</details>';
+    assert.equal(findVisibleText('Delivery').tagName, 'SUMMARY');
+    document.querySelector('details').open = true;
+    assert.equal(findVisibleText('Within 30 days').tagName, 'DETAILS');
   });
   test('url contains', async () => {
     assert.equal((await executeStep(act({ action_type: 'assert-url-contains', value: '/cart' }))).ok, true);
