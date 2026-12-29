@@ -7,7 +7,9 @@ import { endedText, savedText, endedNoteFor, hostOfUrl } from '../services/saveM
 import { createBrowserRunner } from '../replay/BrowserRunner.js';
 import { derivedDashboardUrl, isDashboardOrigin } from '../services/dashboardOrigin.js';
 import { signedInFor } from '../services/pageBridge.js';
-import { browserRunHosts } from '../replay/runSites.js';
+import { browserRunPlan } from '../replay/runSites.js';
+import { knownTest, rememberTest } from '../replay/knownTests.js';
+import { startClean } from '../replay/startClean.js';
 import { normalizeSpeed } from '../replay/replaySpeed.js';
 import { resolveBackend } from '../config.js';
 import { recordablePage, ownOrigins, UNRECORDABLE_MESSAGE } from '../services/recordablePage.js';
@@ -525,6 +527,16 @@ async function openSavedTest({ beside = null } = {}) {
 
 // What the test that was just closed holds, for the line that says it was saved: its
 // name and the number of steps the platform kept (null when it cannot be read).
+// The test just recorded here is this person's own: its first run is not asked about (replay/knownTests.js).
+async function rememberRecorded() {
+  try {
+    const { sessionState, backendUrl, backendApiKey } = await chrome.storage.local.get(['sessionState', 'backendUrl', 'backendApiKey']);
+    if (!sessionState?.sessionId || !backendApiKey) return;
+    const { hosts, version } = await browserRunPlan({ base: resolveBackend(backendUrl), key: backendApiKey, sessionId: sessionState.sessionId });
+    await rememberTest(chrome.storage.local, backendApiKey, sessionState.sessionId, { hosts, version });
+  } catch { /* the box asks, as for any test */ }
+}
+
 async function savedSummary() {
   const none = { sessionId: null, title: '', steps: null };
   try {
@@ -770,6 +782,19 @@ const messageHandlers = {
   // recorder is signed in to another workspace than the test's: the test is then not
   // there for this sign-in (404), and nothing opens.
   // Answers { ok: true, tabId } or { ok: false, error }.
+  // "Open my site" on the dashboard's welcome page: the site, and this recorder's window on it, so that a
+  // new person does not have to find an icon Chrome hides behind the puzzle piece. Answers at once.
+  async OPEN_SITE({ url }, sender) {
+    const { backendUrl } = await chrome.storage.local.get(['backendUrl']);
+    const own = await resolveDashboardUrl(backendUrl);
+    if (!sender?.tab || sender.frameId || !isDashboardOrigin(sender.origin || new URL(sender.url).origin, resolveBackend(backendUrl), own) || !/^https?:\/\//i.test(String(url))) return { ok: false };
+    const tab = await chrome.tabs.create({ url, active: true, windowId: sender.tab.windowId });
+    (async () => {
+      await tabLoaded(tab.id);
+      if ((await chrome.tabs.get(tab.id).catch(() => null))?.active) await chrome.action.openPopup({ windowId: tab.windowId });
+    })().catch(() => { /* an older Chrome: the page says where the icon is */ });
+    return { ok: true };
+  },
   async RECORD_INTO({ sessionId, afterSequence, startUrl = null, testName = '', orgId = null }, sender) {
     await rehydrated;
     const { backendUrl, backendApiKey, dashboardInfo } = await chrome.storage.local.get(['backendUrl', 'backendApiKey', 'dashboardInfo']);
@@ -938,6 +963,7 @@ Object.assign(messageHandlers, {
           : `The recording was stopped, but ${unsent > 0 ? `${unsent} ${unsent === 1 ? 'step is' : 'steps are'} not saved yet` : 'the test could not be marked as finished'}. Open the recorder and press Retry save.`,
       });
     }
+    if (!insert && unsent === 0 && completed) await rememberRecorded();
     // Take the user to the saved test (setting `openDashboardOnStop`, on unless turned off).
     // Never when something is unsaved: a dashboard page would look like a finished test.
     // Steps added to an existing test: its page, at the new steps.
@@ -1074,7 +1100,7 @@ Object.assign(messageHandlers, {
   // through the content-script bridge. Creates the run and replays it in a new tab, or in
   // a new window when the popup's "Open in a new window" setting is on (both entry points
   // honour the one stored preference).
-  // `confirmedHosts`: the sites the user agreed this run may open. A run replays clicks and
+  // `confirmedHosts`, `confirmedVersion` (the mark of the steps they were asked about): the sites the user agreed this run may open. A run replays clicks and
   // typing in the user's own signed-in browser and sends screenshots to the platform, and
   // its steps are written by whoever can edit the session, so the user is shown where it
   // will go before anything opens. Without (or with a stale) confirmation the answer is
@@ -1082,17 +1108,26 @@ Object.assign(messageHandlers, {
   // `speed` (normal | slow | step, replay/replaySpeed.js): what the dashboard's run dialog
   // chose; without it the popup's stored "Speed" setting (`browserRunSpeed`) applies.
   // `environmentId` and `row`: what the person chose in the run window or the popup ('none' = without).
-  async START_BROWSER_RUN({ sessionId, environmentId = null, row = null, openResults = false, confirmedHosts = null, speed = null }) {
+  // `clean`: forget the tested site first (replay/startClean.js); not said ("Run again"): as the last time.
+  async START_BROWSER_RUN({ sessionId, environmentId = null, row = null, openResults = false, confirmedHosts = null, confirmedVersion = null, speed = null, clean = null }) {
     await rehydrated;
     if (!sessionId) throw new Error('sessionId is required');
     const { backendUrl, backendApiKey, browserRunNewWindow, browserRunSpeed } = await chrome.storage.local.get(['backendUrl', 'backendApiKey', 'browserRunNewWindow', 'browserRunSpeed']);
     const base = resolveBackend(backendUrl);
-    const hosts = await browserRunHosts({ base, key: backendApiKey, sessionId, environmentId, row });
-    const agreed = new Set(Array.isArray(confirmedHosts) ? confirmedHosts.map(String) : []);
-    if (hosts.some(h => !agreed.has(h))) return { needsConfirm: true, hosts };
+    const { hosts, version, othersEdit, clean: site } = await browserRunPlan({ base, key: backendApiKey, sessionId, environmentId, row });
+    const known = await knownTest(chrome.storage.local, backendApiKey, sessionId).catch(() => null);
+    const changed = othersEdit && !!known && !!version && known.version !== version;
+    // A yes counts for the steps it was given for: the box may have stood open while a teammate changed them.
+    const said = Array.isArray(confirmedHosts) && (!othersEdit || !version || confirmedVersion === version);
+    const agreed = new Set(said ? confirmedHosts.map(String) : changed || confirmedHosts ? [] : known?.hosts || []);
+    const forget = typeof clean === 'boolean' ? clean : !!known?.clean;
+    if (hosts.some(h => !agreed.has(h))) return { needsConfirm: true, hosts, version, changed, forgets: forget ? site : null };
     await endCopyElement();
-    const started = await browserRunner.start({ sessionId, environmentId, row, openResults, dashboardUrl: await resolveDashboardUrl(backendUrl), newWindow: !!browserRunNewWindow, allowedHosts: hosts, speed: normalizeSpeed(speed ?? browserRunSpeed) });
+    const dashboardUrl = await resolveDashboardUrl(backendUrl);
+    const prepare = forget ? () => startClean({ base, key: backendApiKey, sessionId, environmentId, row, dashboardUrl, hosts }) : null;
+    const started = await browserRunner.start({ sessionId, environmentId, row, openResults, dashboardUrl, prepare, newWindow: !!browserRunNewWindow, allowedHosts: hosts, speed: normalizeSpeed(speed ?? browserRunSpeed) });
     syncCaptureListeners();
+    await rememberTest(chrome.storage.local, backendApiKey, sessionId, { hosts, version, clean: forget }).catch(() => {});
     return started;
   },
   // "Next step" on the replay banner of a step-by-step run. Only the replay tab may press it.

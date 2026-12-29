@@ -1016,7 +1016,7 @@ export function createBrowserRunner(deps) {
   }
 
   // `row`: a row of the test's data, 'none' (as recorded), or null: the server decides, as in the cloud.
-  async function start({ sessionId, environmentId = null, row = null, openResults = false, dashboardUrl = null, newWindow = false, allowedHosts = null, speed = 'normal' }) {
+  async function start({ sessionId, environmentId = null, row = null, openResults = false, dashboardUrl = null, newWindow = false, allowedHosts = null, speed = 'normal', prepare = null }) {
     if (current) throw new Error('A test is already running in this browser');
     stopRequested = false; stopWaiters = []; nextWaiter = null; doneTold = false; endedThere = false; stopWords = STOPPED_REASON;
     speed = normalizeSpeed(speed);
@@ -1031,6 +1031,10 @@ export function createBrowserRunner(deps) {
         await api(`/api/runs/${run.id}/status`, { method: 'PUT', body: { status: 'failed' } }).catch(() => {});
         throw new Error(`This run would open ${extra.join(', ')}, which was not among the sites you agreed to. Start the run again to review them.`);
       }
+    }
+    // "Start clean" (startClean.js): the last moment before the site opens. The run must not go on without it.
+    if (prepare) {
+      try { await prepare(); } catch (err) { await api(`/api/runs/${run.id}/status`, { method: 'PUT', body: { status: 'failed' } }).catch(() => {}); throw err; }
     }
     const tab = await openReplayPage(newWindow);
     current = { runId: run.id, tabId: tab.id, sessionId, total: job.actions.length, index: 0, startedAt: Date.now(), allowedHosts };

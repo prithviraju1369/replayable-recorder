@@ -35,7 +35,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { findElement, executeStep } from './stepExecutor.js';
 import { wordsOf, locatorsOf } from './wordsFit.js';
-import { CASES, SHADOW } from './wordsFit.cases.js';
+import { CASES, CLICKED, SHADOW } from './wordsFit.cases.js';
 
 const stepOf = ({ step, locators }) => ({ id: 'a1', sequence: 1, url: 'https://shop.test/cart', ...step, ...Object.fromEntries(locators.map((l, i) => [`locator_value_${i + 1}`, l])) });
 const named = (start) => CASES.find(c => c.name.startsWith(start));
@@ -45,6 +45,12 @@ for (const c of CASES) test(c.name, async () => {
   document.body.innerHTML = c.html;
   if (c.found) { assert.equal((await look(stepOf(c))).el.id, c.found); return; }
   await assert.rejects(look(stepOf(c)), (err) => { assert.match(err.message, /^Not found on the page after .*nothing there reads “/); assert.ok(c.missing === null ? !err.message.includes('The closest') : err.message.includes(`The closest reads “${c.missing}”`), err.message); return true; });
+});
+for (const c of CLICKED) test(`click: ${c.name}`, async () => {
+  document.body.innerHTML = c.html;
+  const got = findElement(stepOf(c), 300, { healGraceMs: 50 });
+  if (c.found) assert.equal((await got).el.id, c.found);
+  else await assert.rejects(got, (err) => { assert.ok(err.message.includes(`nothing there reads “Sign in”. The closest reads “${c.missing}”.`), err.message); return true; });
 });
 test('inside a web component', async () => {
   document.body.innerHTML = `<${SHADOW.host}></${SHADOW.host}>`;

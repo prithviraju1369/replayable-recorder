@@ -4242,7 +4242,7 @@ if (IS_TOP_FRAME) {
     // PING (dashboard: version, features, signedIn; product site: presence only) and
     // QA_CONNECT_START (dashboard only): services/pageBridge.js decides what to answer.
     // QA_RECORD_INTO (dashboard only): record steps into an existing test.
-    if (ev.data.type === 'QA_EXTENSION_PING' || ev.data.type === 'QA_CONNECT_START' || ev.data.type === 'QA_RECORD_INTO') {
+    if (ev.data.type === 'QA_EXTENSION_PING' || ev.data.type === 'QA_CONNECT_START' || ev.data.type === 'QA_RECORD_INTO' || ev.data.type === 'QA_OPEN_SITE') {
       const reply = await bridgeReply(ev.data, {
         alive: extensionAlive,
         isDashboard: bridgeAllowed,
@@ -4254,6 +4254,7 @@ if (IS_TOP_FRAME) {
         connect: () => chrome.runtime.sendMessage({ type: 'CONNECT_FROM_DASHBOARD' }).catch((err) => ({ error: /context invalidated/i.test(String(err?.message)) ? ORPHANED_MESSAGE : String(err?.message || err) })),
         // The service worker checks the sender's origin again and the test's workspace.
         recordInto: (request) => chrome.runtime.sendMessage({ type: 'RECORD_INTO', ...request }).catch((err) => ({ ok: false, error: /context invalidated/i.test(String(err?.message)) ? ORPHANED_MESSAGE : String(err?.message || err) })),
+        openSite: (url) => chrome.runtime.sendMessage({ type: 'OPEN_SITE', url }),
         orphanedMessage: ORPHANED_MESSAGE,
       }).catch(() => null);
       if (reply) window.postMessage(reply, '*');
@@ -4265,18 +4266,21 @@ if (IS_TOP_FRAME) {
       const row = typeof ev.data.row === 'string' ? ev.data.row.slice(0, 64) : null;
       // The dashboard's choice of replay speed; anything else leaves the popup's setting in force.
       const speed = ['normal', 'slow', 'step'].includes(ev.data.speed) ? ev.data.speed : null;
+      // "Start clean": the dashboard's tick; not said, the recorder does as it did the last time.
+      const clean = typeof ev.data.clean === 'boolean' ? ev.data.clean : null;
       const reply = (payload) => window.postMessage({ type: 'QA_RUN_IN_BROWSER_RESULT', requestId, ...payload }, '*');
       if (!extensionAlive()) { reply({ error: ORPHANED_MESSAGE }); return; }
       if (!(await bridgeAllowed())) { reply({ error: 'The extension does not accept run requests from this page (not the dashboard origin it is signed in to).' }); return; }
       try {
-        let r = await chrome.runtime.sendMessage({ type: 'START_BROWSER_RUN', sessionId, environmentId: environmentId || null, row, speed });
+        let r = await chrome.runtime.sendMessage({ type: 'START_BROWSER_RUN', sessionId, environmentId: environmentId || null, row, speed, clean });
         if (r && r.needsConfirm) {
           // The extension's own question (this script's `confirm`, which the page cannot
           // replace): the run acts in this browser, signed in as the user, on these sites.
-          const ok = window.confirm(`Replayable Recorder\n\nRun this test in this browser?\n\nIt will open and act on:\n${r.hosts.map(h => '  • ' + h).join('\n')}\n\nThe test clicks and types as you, signed in as you on those sites, and sends screenshots of each step to Replayable. Continue only if you trust this test.`);
-          if (!ok) { reply({ error: 'Run cancelled: you did not allow this test to run in this browser.' }); return; }
-          r = await chrome.runtime.sendMessage({ type: 'START_BROWSER_RUN', sessionId, environmentId: environmentId || null, row, confirmedHosts: r.hosts, speed });
+          const ok = window.confirm(`Replayable Recorder\n\nRun this test in this browser?\n\nIt will open and act on:\n${r.hosts.map(h => '  • ' + h).join('\n')}\n\nThe test clicks and types as you, in this browser, and sends pictures of each step to Replayable.${r.forgets ? ` First you are signed out of ${r.forgets} in this browser.` : ''} ${r.changed ? 'Its steps were changed since it last ran here.' : 'It was not recorded in this browser, or it opens a site it did not open before.'} Press OK if you know this test.`);
+          if (!ok) { reply({ error: 'The run was not started: you pressed Cancel.' }); return; }
+          r = await chrome.runtime.sendMessage({ type: 'START_BROWSER_RUN', sessionId, environmentId: environmentId || null, row, confirmedHosts: r.hosts, confirmedVersion: r.version, speed, clean });
         }
+        if (r?.needsConfirm) throw new Error('The test was changed a moment ago. Look at its steps and run it again.');
         if (!r || r.error) throw new Error(r?.error || 'The extension did not respond');
         reply({ runId: r.runId, total: r.total });
       } catch (err) {

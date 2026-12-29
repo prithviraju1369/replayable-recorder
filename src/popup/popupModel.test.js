@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { describeStep, latestSteps, targetName, testRow, ago, defaultTitle, runPlan, startedText, numberedSteps, latestNumbered, plainStepWords } from './popupModel.js';
+import { describeStep, latestSteps, targetName, testRow, ago, defaultTitle, otherSite, projectNamed, runPlan, startedText, numberedSteps, latestNumbered, plainStepWords } from './popupModel.js';
 import { stepSentence, capturedName, checkSaid, callRuleWords, callRulesWords, elementHasSentence, nameSaidOnce, elementRuleWords, healthSentence } from '../services/stepWords.js';
 
 test('a step names what it acted on', () => {
@@ -274,4 +274,17 @@ test('a text named by a mark is said as the text, and "does not say" stays what 
   const { elementHasSentence: f } = await import(new URL('../services/stepWords.js', import.meta.url)), rule = (op, value) => [{ kind: 'text', op, value }];
   assert.equal(f({ target: '“✓”', rules: rule('equals', 'Thank you, Emma') }), 'the text says “Thank you, Emma”');
   assert.match(f({ target: '“✓”', rules: rule('notContains', 'Sorry') }), /^the text .*not.*“Sorry”/); assert.equal(f({ target: '“Total”', rules: rule('equals', '5') }), '“Total” says “5”');
+});
+
+test('a second website is not silently saved into the first one’s project', () => {
+  const first = { id: 1, name: 'saucedemo.com' }, second = { id: 2, name: 'Second.example' };
+  assert.equal(otherSite(first, 'www.saucedemo.com'), null);
+  assert.equal(otherSite(first, 'app.saucedemo.com'), null, 'a part of the same site');
+  assert.equal(otherSite(first, 'www.second.example'), 'second.example');
+  assert.equal(otherSite({ id: 3, name: 'Checkout' }, 'second.example'), null, 'a project with a name of its own takes every site');
+  assert.equal(otherSite(null, 'second.example'), null);
+  assert.equal(otherSite({ id: 4, name: 'localhost:4500' }, 'second.example'), 'second.example');
+  assert.equal(otherSite({ id: 4, name: 'localhost:4500' }, 'localhost:3000'), null, 'another port of the same computer');
+  assert.equal(projectNamed([first, second], 'www.second.example'), second);
+  assert.equal(projectNamed([first], 'second.example'), null);
 });

@@ -20,7 +20,7 @@ import { dashboardOrigins } from './dashboardOrigin.js';
 
 // Exact origins only (scheme + host + port): a host that merely contains the name is refused.
 export const SITE_ORIGINS = [...dashboardOrigins(DEFAULT_DASHBOARD)];
-export const DASHBOARD_FEATURES = ['replay-speed', 'connect', 'record-into', 'run-data'];
+export const DASHBOARD_FEATURES = ['replay-speed', 'connect', 'record-into', 'run-data', 'clean-start', 'open-site'];
 
 const LOCALHOST = /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/;
 export function isSiteOrigin(origin, { dev = IS_DEV_BUILD || !BACKEND_LOCKED, site = SITE_ORIGINS } = {}) {
@@ -100,6 +100,14 @@ export async function bridgeReply(data, ctx) {
     } catch (err) {
       return reply({ ok: false, error: String(err?.message || err) });
     }
+  }
+  // "Open my site" on the welcome page: the site in a new tab with the recorder's window open on it.
+  if (type === 'QA_OPEN_SITE') {
+    const reply = (payload) => ({ type: 'QA_OPEN_SITE_RESULT', requestId: cleanId(data.requestId), ...payload });
+    if (!ctx.alive() || !(await ctx.isDashboard())) return null;
+    const url = typeof data.url === 'string' && data.url.length <= 2048 && /^https?:\/\//i.test(data.url) ? data.url : null;
+    if (!url || !ctx.openSite) return reply({ ok: false });
+    return reply({ ok: !!(await ctx.openSite(url).catch(() => null))?.ok });
   }
   return undefined;
 }

@@ -5,8 +5,8 @@
 // and "is shown" passed on it. `wordsOf` says which words the thing must have, and how to look
 // for it when a part of them may change ("View All … Properties").
 //
-// Used by checks only (assert-element-visible, assert-element-has). A step that acts still
-// takes the nearest thing, as it always did.
+// Used by checks (assert-element-visible, assert-element-has: `wordsOf`) and, far less strictly,
+// by steps that click (`wordsToAct`).
 //
 // WHOLE-FILE MIRROR: identical, byte for byte, to the extension's src/replay/wordsFit.js
 // (runner/src/engine/mirrors.test.js compares them). Change both. The judging itself runs in
@@ -124,6 +124,19 @@ export function wordsOf(action, locators) {
   const parts = splitAtNumbers(recorded).map(p => p.toLowerCase());
   if (lettersIn(parts) < 3) return null;   // "$29.99", "3": data, not a name
   return { parts, numbers: true, always: false, reads: recorded, says, relaxed: list.map(() => null) };
+}
+
+// What a step that clicks was recorded on, in its own words, or null. It takes a renamed or moved
+// button as before; what it no longer takes is another thing that merely stands where the button
+// stood: signed in already, "Hello, Ana" was clicked for "Sign in", and then "Sign out".
+const CLICKS = new Set(['click', 'dblclick', 'rightclick', 'hover']);
+export function wordsToAct(action, locators) {
+  if (!action || !CLICKS.has(action.action_type) || action.first_selector_only === true) return null;
+  const list = (locators || []).map(String), recorded = list.map(wordsInSelector).find(w => w) || null;
+  if (!recorded || recorded.includes('{{')) return null;
+  const parts = splitAtNumbers(recorded).map(p => p.toLowerCase());
+  if (lettersIn(parts) < 3) return null;
+  return { acts: true, parts, numbers: true, always: false, reads: recorded, says: list.map(selectorSays), relaxed: list.map(() => null) };
 }
 
 export function wordsMissing(timeoutMs, words, closest) {

@@ -47,3 +47,21 @@ export const CASES = [
 // Inside a web component: found by the words that stay, through its shadow root.
 export const SHADOW = { step: has(roomsRule), locators: ['room-card >> text="View All 40 Rooms"', 'room-card >> button'], host: 'room-card',
   inside: '<button>View Details</button><button id="t">View All 9 Rooms</button>', found: 't' };
+
+// What a step that clicks takes, far less strict: a renamed or moved button is still that button,
+// another one standing in its place is not.
+const CLICK = { action_type: 'click' };
+const headerSignIn = ["//a[normalize-space(.)='Sign in']", "//a[@href='/sign-in']", '.right > a:nth-child(1)', "//div[contains(normalize-space(.), 'Sign inCreate account')]/a[1]", '/html/body/header/div/a[1]'];
+const formSignIn = ["//button[normalize-space(.)='Sign in']", "//label[normalize-space(.)='Password']/following-sibling::*[1][self::button]", 'button.main-button', 'button.wide', '//form//button', '//main//button'];
+const signedIn = '<header><div class="right"><a href="/account">Hello, Ana</a><form><button class="link">Sign out</button></form></div></header>';
+export const CLICKED = [
+  { name: 'signed in already: the link in the place of "Sign in" is not it', step: CLICK, locators: headerSignIn, html: signedIn, missing: 'Hello, Ana' },
+  { name: 'signed in already: "Sign out" is not "Sign in"', step: CLICK, locators: formSignIn, html: signedIn, missing: 'Sign out' },
+  { name: 'signed out: the button itself', step: CLICK, locators: headerSignIn, html: '<header><div class="right"><a id="t" href="/sign-in">Sign in</a><a href="/sign-up">Create account</a></div></header>', found: 't' },
+  { name: 'renamed, and most of what it was found by still finds it', step: CLICK, locators: ["//button[normalize-space(.)='Buy now']", 'button.main-button', 'button.wide', '//form//button'], html: '<form><button id="t" class="main-button wide">Purchase</button></form>', found: 't' },
+  { name: 'renamed, and its address still names it', step: CLICK, locators: headerSignIn, html: '<nav><a id="t" href="/sign-in">Log on</a></nav>', found: 't' },
+  { name: 'longer words, same place', step: CLICK, locators: ["//button[normalize-space(.)='Save']", "//button[@id='s']", 'button.x', '//form//button'], html: '<form><button id="t">Save changes</button></form>', found: 't' },
+  { name: 'a picture in its place says nothing, so it is taken as before', step: CLICK, locators: ["//button[normalize-space(.)='Menu']", 'button.m', 'button.n', '//nav//button'], html: '<nav><button id="t"><svg></svg></button></nav>', found: 't' },
+  { name: 'a number is data: another one is taken as before', step: CLICK, locators: ["//td[normalize-space(.)='14']", 'td.day', 'td.free', '//table//td'], html: '<table><tr><td id="t">15</td></tr></table>', found: 't' },
+  { name: 'the right one is there too: it is taken, not the one in the old place', step: CLICK, locators: ["//a[normalize-space(.)='Help']", '.right > a:nth-child(1)', '/html/body/header/div/a[1]'], html: '<header><div class="right"><a href="/x">News</a><a id="t" href="/help">Help</a></div></header>', found: 't' },
+];

@@ -69,9 +69,17 @@ export const fitsWords = (el, words) => {
 export const keepFitting = (matches, words) => {
   const caption = (el) => { const c = el.closest && el.closest('button, summary, label, input, [role="button"], [role="tab"], [role="menuitem"], [role="switch"]'); return !!c && norm(c.textContent) === norm(el.textContent); };
   const alone = (el, says) => matches.some((m, i) => m && m.all.length === 1 && m.all[0] === el && words.says[i] === says);
+  // A step that acts (`words.acts`) refuses less, a button may be renamed: only what few of the
+  // selectors find, none of them by a name, and which reads as something else altogether.
+  const actsOn = (el) => {
+    const by = matches.flatMap((m, i) => (m && m.visible.includes(el) ? [i] : []));
+    if (by[0] === 0 || by.length * 2 > matches.filter(Boolean).length || by.some(i => words.says[i] === 'name')) return true;
+    const text = norm(el.tagName === 'INPUT' ? el.value : el.innerText || el.textContent).toLowerCase(), was = norm(words.reads).toLowerCase();
+    return !text || text.includes(was) || (/\p{L}{3}/u.test(text) && was.includes(text));
+  };
   const keep = new Map();
   const kept = (el) => {
-    if (!keep.has(el)) keep.set(el, fitsWords(el, words) || alone(el, 'name') || (!words.always && !caption(el) && alone(el, 'look')));
+    if (!keep.has(el)) keep.set(el, words.acts ? actsOn(el) || fitsWords(el, words) : fitsWords(el, words) || alone(el, 'name') || (!words.always && !caption(el) && alone(el, 'look')));
     return keep.get(el);
   };
   let closest = null, most = 0;

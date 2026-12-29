@@ -18,7 +18,7 @@ import { queryDeep, allElementsDeep, textSample } from '../selectors/shadowQuery
 import { onlyIfShown, notShownResult, ONLY_IF_SHOWN_MS } from './onlyIfShown.js';
 import { parseA11ySpec, axeOptions, summarizeAxe, judgeA11y, a11yFailureMessage, a11yWarningMessage, framesPassedBy } from './a11yCheck.js';
 import { ensureAxe, axeContext, EXTENSION_EXCLUDE, EXTENSION_PARTS } from './axeLoader.js';
-import { wordsOf, wordsMissing, onlyItsPlace } from './wordsFit.js';
+import { wordsOf, wordsToAct, wordsMissing, onlyItsPlace } from './wordsFit.js';
 import { findKindInPage } from './kindInPage.js';
 import { kindFor, isNamed, kindTimeout, kindSettles, kindMissing, FINAL } from './kindUse.js';
 import { readElementFacts, parseElementSpec, factOptionsOf, evaluateElementRules, missedAsHidden, sureCopy, absentCheck, absentResult, elementFailureMessage, ELEMENT_HAS_TIMEOUT_MS, parseRememberSpec, rememberFrom, rememberFailureMessage } from './elementFacts.js';
@@ -194,7 +194,7 @@ export async function findElement(action, timeoutMs = STEP_TIMEOUT_MS, options =
   const waited = inVain; inVain = false;
   if (use) return findNamedOrKind(action, locators, use, kindTimeout(timeoutMs, use, waited), options);
   const attached = options.state === 'attached';
-  const words = options.words || null;   // what a check's element must read (wordsFit.js wordsOf)
+  const words = options.words || wordsToAct(action, locators);   // what the element must read (wordsFit.js)
   let closest = null;
   const startedAt = Date.now();
   const deadline = startedAt + timeoutMs;

@@ -7,7 +7,7 @@ import { derivedDashboardUrl } from '../services/dashboardOrigin';
 import { recordablePage, ownOrigins, UNRECORDABLE_MESSAGE } from '../services/recordablePage';
 import { saveFailureText, unsavedTestText, accountProblemText, connectProblemText, SAVED_NEXT } from '../services/saveMessages';
 import { REPLAY_SPEEDS, SPEED_LABELS } from '../replay/replaySpeed.js';
-import { describeStep, plainStepWords, latestSteps, latestNumbered, testRow, defaultTitle, firstProjectName, runPlan, startedText } from './popupModel.js';
+import { describeStep, plainStepWords, latestSteps, latestNumbered, testRow, defaultTitle, firstProjectName, otherSite, projectNamed, runPlan, startedText } from './popupModel.js';
 import { encodeSteps, stepsForRows, copiedMessage, stepLabel } from '../services/stepClipboard.js';
 import '../design/tokens.css';
 import './popup.css';
@@ -32,6 +32,7 @@ const unreachableText = (url) => (SELF_HOSTING
   : 'Could not reach Replayable. Check your connection and try again.');
 // The last project recorded into, so the launcher opens on it (falls back to the first).
 const PROJECT_KEY = 'popupProjectId';
+const SITE_PROJECTS_KEY = 'siteProjects';      // { [site]: projectId }: which project a website's tests go to, once said
 const RUN_SITES_KEY = 'browserRunSites';   // { who, hosts }: sites a browser run was agreed to (startBrowserRun)
 // Enough of the sign-in to tell two accounts apart, without keeping a second copy of it.
 const whoOf = (key) => (key ? String(key).slice(-12) : null);
@@ -85,6 +86,8 @@ function Popup() {
       window.close();
     } catch (err) { setError(err?.message || 'Could not start copying on this page.'); }
   }
+  const [siteProjects, setSiteProjects] = useState({});
+  const [askWhere, setAskWhere] = useState(false);         // Record was pressed on another website than the project's
   const [tabPage, setTabPage] = useState(null);            // the active tab: { ok, host, reason } (see recordablePage)
   const [favicon, setFavicon] = useState(null);            // the active tab's icon, when it has one
   const [notice, setNotice] = useState('');                // something that happened while the popup was closed (the recorded tab was closed)
@@ -225,6 +228,13 @@ function Popup() {
     })();
     return () => { alive = false; };
   }, [step]);
+  // Which project this website's tests go to: the one said before; else, on another website than the chosen
+  // project's, Record asks once (a visitor recorded a second website into the first one’s project without
+  // seeing it).
+  const siteProject = tabPage?.ok ? projects.find(p => p.id === siteProjects[firstProjectName(tabPage.host)])
+    || projectNamed(projects, tabPage.host) : null;
+  useEffect(() => { if (siteProject) setSelectedProject(siteProject); }, [siteProject?.id, tabPage?.host]);
+  const elsewhere = tabPage?.ok && !siteProject ? otherSite(selectedProject, tabPage.host) : null;
 
   // The saved test (the done view): where it would run now, read again every few seconds
   // (the desktop app comes online, a computer gets busy) so the line under Run stays true.
@@ -422,6 +432,7 @@ function Popup() {
     const projectList = await SyncService.fetchProjects();
     setProjects(projectList);
     const remembered = await StorageService.get(PROJECT_KEY).catch(() => null);
+    setSiteProjects((await StorageService.get(SITE_PROJECTS_KEY).catch(() => null)) || {});
     setSelectedProject(prev => projectList.find(p => p.id === prev?.id) || projectList.find(p => p.id === remembered) || projectList[0] || null);
     const state = await StorageService.getSessionState();
     if (state?.status === 'unsaved') { setUnsaved({ unsent: state.unsentCount || 0 }); setStep('unsaved'); return; }
@@ -532,7 +543,7 @@ function Popup() {
   // headers). Results land in the dashboard like any other run.
   // `choice`: { environmentId, row } of RunChoices, or null for the test's own defaults.
   async function startBrowserRun(sessionId, choice = null) {
-    const what = { sessionId, openResults: true, ...(choice ? { environmentId: choice.environmentId, row: choice.row } : {}) };
+    const what = { sessionId, openResults: true, ...(choice ? { environmentId: choice.environmentId, row: choice.row, ...(typeof choice.clean === 'boolean' ? { clean: choice.clean } : {}) } : {}) };
     let r = await chrome.runtime.sendMessage({ type: 'START_BROWSER_RUN', ...what });
     if (r && r.needsConfirm) {
       // Asked once for each site, in this browser, for this sign-in: the same box before
@@ -540,12 +551,13 @@ function Popup() {
       // 2026-12-18). A test that acts on a site not agreed to yet asks again, naming all
       // of its sites. (A run a dashboard page starts asks every time: content/index.js.)
       const agreed = await agreedRunSites();
-      if (r.hosts.some(h => !agreed.includes(h))) {
-        const ok = window.confirm(`Run this test in this browser?\n\nIt will open and act on:\n${r.hosts.map(h => '  • ' + h).join('\n')}\n\nThe test clicks and types as you, signed in as you on those sites, and sends screenshots of each step to Replayable.\n\nYou are asked once for each site.`);
+      if (r.changed || r.hosts.some(h => !agreed.includes(h))) {
+        const ok = window.confirm(`Run this test in this browser?\n\nIt will open and act on:\n${r.hosts.map(h => '  • ' + h).join('\n')}\n\nThe test clicks and types as you, signed in as you on those sites, and sends screenshots of each step to Replayable.${r.forgets ? ` First you are signed out of ${r.forgets} in this browser.` : ''}\n\n${r.changed ? 'Its steps were changed since it last ran here.' : 'You are asked once for each site.'}`);
         if (!ok) return null;
         await StorageService.set(RUN_SITES_KEY, { who: whoOf(await StorageService.getBackendApiKey().catch(() => null)), hosts: [...new Set([...agreed, ...r.hosts])].slice(-200) }).catch(() => {});
       }
-      r = await chrome.runtime.sendMessage({ type: 'START_BROWSER_RUN', ...what, confirmedHosts: r.hosts });
+      r = await chrome.runtime.sendMessage({ type: 'START_BROWSER_RUN', ...what, confirmedHosts: r.hosts, confirmedVersion: r.version });
+      if (r?.needsConfirm) throw new Error('The test was changed a moment ago. Look at its steps and run it again.');
     }
     if (!r || r.error) throw new Error(r?.error || 'Could not start');
     setReplay({ index: 0, total: r.total });
@@ -589,7 +601,7 @@ function Popup() {
       // This browser takes it, and there is something to choose: asked first, as the dashboard does.
       if (!choice && runPlan(await readRoute(test.id)).where === 'browser') {
         const options = await readBrowserOptions(test.id);
-        if (options && (options.environments.length || options.rows.length)) { setRunChoice(null); setAsking({ id: test.id, options }); return; }
+        if (options && (options.environments.length || options.rows.length || options.clean?.advised)) { setRunChoice(null); setAsking({ id: test.id, options }); return; }
       }
       setAsking(null);
       const r = await startRun(test.id, { browser: !!choice, choice });
@@ -632,7 +644,13 @@ function Popup() {
   function selectProject(project) {
     setSelectedProject(project || null);
     setMenu(null);
-    if (project) StorageService.set(PROJECT_KEY, project.id).catch(() => {});
+    if (project) { StorageService.set(PROJECT_KEY, project.id).catch(() => {}); rememberForSite(project); }
+  }
+
+  // Chosen by the person, or recorded into: this website's tests go there from now on.
+  function rememberForSite(project) {
+    if (!tabPage?.ok) return;
+    setSiteProjects(prev => { const next = { ...prev, [firstProjectName(tabPage.host)]: project.id }; StorageService.set(SITE_PROJECTS_KEY, next).catch(() => {}); return next; });
   }
 
   // Inline "New project": created on the backend, added to the list and selected, so a
@@ -658,7 +676,8 @@ function Popup() {
   // is optional: an empty one becomes the site and the time.
   // An account with no project yet: the first Record creates one named after the site
   // (firstProjectName) and records into it, instead of asking for a name first.
-  async function handleStartRecording() {
+  async function handleStartRecording(where = null) {
+    if (elsewhere && !where && !busy && !replay) { setError(''); setAskWhere(true); return; }
     const autoProject = !selectedProject && projects.length === 0;
     if ((!selectedProject && !autoProject) || busy || replay || creatingProject) return;
     if (tabPage && !tabPage.ok) { setError(UNRECORDABLE_MESSAGE); return; }
@@ -668,7 +687,7 @@ function Popup() {
       const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
       if (!tab?.id) throw new Error(UNRECORDABLE_MESSAGE);
       let project = selectedProject;
-      if (autoProject) {
+      if (autoProject || where === 'new') {
         try {
           project = await SyncService.createProject({ name: firstProjectName(tabPage?.host) });
         } catch (err) {
@@ -685,7 +704,7 @@ function Popup() {
         tabId: tab.id,
       });
       if (!r || r.error || r.ok === false) throw new Error(r?.error || 'The recording could not be started. Reload the page and try again.');
-      StorageService.set(PROJECT_KEY, project.id).catch(() => {});
+      selectProject(project); setAskWhere(false);
       setSessionTitle(title);
       setSaveFailed(null); setLiveSteps(null); setLiveCount(null); setPaused(false);
       setNotice('');   // what an earlier recording left to say is not said beside this one
@@ -1125,13 +1144,22 @@ function Popup() {
             </div>
             <button type="button" className="btn-text" onClick={() => { setShowNewProject(false); setNewProjectName(''); }} disabled={creatingProject}>Cancel</button>
           </form>
+        ) : askWhere && elsewhere ? (
+          <div className="first-project" role="group" aria-label="Where to save the tests of this website" data-qa-ask-where>
+            <label>This is another website. Where do its tests go?</label>
+            <button type="button" className="btn btn-primary btn-block" autoFocus disabled={busy} onClick={() => handleStartRecording('new')} data-qa-other-site>
+              {busy ? 'Starting…' : `Record into a new project, ${elsewhere}`}
+            </button>
+            <button type="button" className="btn btn-secondary btn-block" disabled={busy} onClick={() => handleStartRecording('here')}>Record into {selectedProject.name}</button>
+            <button type="button" className="btn-text" onClick={() => setAskWhere(false)} disabled={busy}>Cancel</button>
+          </div>
         ) : (
           <div className="hero-compose">
             <label htmlFor="test-name" className="sr-only">Test name (optional)</label>
             <input id="test-name" className="input input-hero" value={sessionTitle} onChange={e => setSessionTitle(e.target.value)}
               placeholder="Name this test (optional)" autoFocus={canRecord} disabled={!canRecord}
-              onKeyDown={e => { if (e.key === 'Enter') handleStartRecording(); }} />
-            <button className="btn btn-record" onClick={handleStartRecording}
+              onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); handleStartRecording(); } }} />
+            <button className="btn btn-record" onClick={() => handleStartRecording()}
               title={tabPage && !tabPage.ok ? UNRECORDABLE_MESSAGE : 'Everything you click and type on this site becomes a step'}
               disabled={busy || !canRecord}>
               {busy ? <><span className="spinner spinner-on-brand" aria-hidden="true" />Starting…</> : <><span className="rec-glyph" aria-hidden="true" />Record<kbd aria-hidden="true">↵</kbd></>}
@@ -1144,9 +1172,9 @@ function Popup() {
             <button type="button" className="link" onClick={() => { setMenu(null); setShowNewProject(true); }} disabled={busy}>Use another name</button>
           </div>
         )}
-        {selectedProject && (
+        {selectedProject && !(askWhere && elsewhere) && (
           <div className="hero-foot">
-            <span>Saves to <strong>{selectedProject.name}</strong></span>
+            <span>{elsewhere ? 'Another website: Record asks where to save it' : <>Saves to <strong>{selectedProject.name}</strong></>}</span>
             {/* Said only when there is a design: "No Figma design linked" read as something
                 missing to people who never use Figma (usability review, 2026-12-06). */}
             {figmaReady(selectedProject) && <span className="chip chip-success"><span className="chip-dot" aria-hidden="true" />Figma connected</span>}
@@ -1221,7 +1249,10 @@ function Popup() {
 function RunChoices({ first = null, read, onChoice }) {
   const [options, setOptions] = useState(first);
   const [reading, setReading] = useState(false);
-  const say = (o, row) => onChoice(o ? { environmentId: o.environmentId || 'none', row: row || 'none' } : null);
+  // "Start clean": on by itself for a test that signs in, until the person says otherwise.
+  const [clean, setClean] = useState(null);
+  const cleanSaid = useRef(null);
+  const say = (o, row) => onChoice(o ? { environmentId: o.environmentId || 'none', row: row || 'none', ...(o.clean ? { clean: cleanSaid.current ?? !!o.clean.advised } : {}) } : null);
   const alive = useRef(true);
   const asked = useRef(0);
   async function load(environmentId) {
@@ -1258,6 +1289,17 @@ function RunChoices({ first = null, read, onChoice }) {
             <option value="none">No data: runs as recorded</option>
           </select>
         </label>
+      )}
+      {options.clean && (
+        <>
+          <label className="option-row popup-switch">
+            <span className="option-label">Sign me out of {options.clean.host} first</span>
+            <input type="checkbox" role="switch" checked={clean ?? !!options.clean.advised} disabled={reading} data-qa-clean
+              onChange={e => { cleanSaid.current = e.target.checked; setClean(e.target.checked); say(options, options.row); }} />
+            <span className="switch-track" aria-hidden="true"><span className="switch-thumb" /></span>
+          </label>
+          <p className="run-where">{(clean ?? !!options.clean.advised) ? 'This browser forgets the site before the run: your sign-in there and what is in the cart.' : 'This browser still remembers you from the recording: signed in, things in the cart.'}</p>
+        </>
       )}
     </>
   );

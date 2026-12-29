@@ -69,6 +69,19 @@ export function firstProjectName(host) {
   return h ? h.slice(0, 100) : 'My first project';
 }
 
+/** The project named after this website, or null: its tests go there without a question. */
+export const projectNamed = (projects, host) => (projects || []).find(p => String(p.name).trim().toLowerCase() === firstProjectName(host)) || null;
+
+// The chosen project is named after one website and the tab shows another: a second website silently landed
+// in the first one's project. → null when nothing is odd (a project
+// with a name of its own takes every site), else the name a project of this website would get.
+const siteOf = (host) => firstProjectName(host).replace(/:\d+$/, '').split('.').slice(-2).join('.');
+export function otherSite(selected, host) {
+  const named = String(selected?.name || '').trim().toLowerCase();
+  if (!host || !/^(localhost|[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,})(:\d+)?$/.test(named) || siteOf(named) === siteOf(host)) return null;
+  return firstProjectName(host);
+}
+
 // Where a test runs is the platform's choice, the same for the popup as for the dashboard
 // (GET /api/run-route; the rules are in the platform's backend/src/lib/runRoute.js): the
 // person's own computer first, a teammate's, the cloud, and this browser only when none
