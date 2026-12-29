@@ -1,5 +1,6 @@
 import { happenedAt } from './eventTime.js';
 import { generateSelectors, detectLocatorType } from '../selectors/SelectorGenerator.js';
+import { selectorsWithoutValue, expectsAnotherValue } from '../selectors/ownValue.js';
 import { sameKind, dataSeen } from '../selectors/sameKind.js';
 import { extractValue, detectInputType, secretFieldName, assertionValue } from './ValueExtractor.js';
 import { textSample } from '../selectors/shadowQuery.js';
@@ -491,7 +492,7 @@ export function buildAssertionAction(event, assertType = 'assert-element-visible
 // "Element has…": the element the person chose in the parent chain (not necessarily the
 // one they clicked) and the rules it must meet. `value` is JSON { target, rules } (see
 // replay/elementFacts.js); `target` is how the element reads, for the step's sentence.
-export function buildElementHasAction(element, { target, rules }, { selectorsFor = generateSelectors } = {}) {
+export function buildElementHasAction(element, { target, rules }, { selectorsFor = expectsAnotherValue(rules) ? selectorsWithoutValue : generateSelectors } = {}) {
   const selectors = selectorsFor(element);
   sequenceCounter++;
   const action = {
@@ -565,7 +566,7 @@ const sampleOf = (texts) => (Array.isArray(texts) ? texts.slice(0, 30).map(t => 
 // Values a person clicked ONE BY ONE ("only these"): each keeps its own selectors and the
 // name it reads by. The step is an `assert-list` whose items are those values; its rules
 // may be empty (the validations are then added on the platform).
-export function buildValuesAction(elements, { target, labels = [], froms = [], rules = [], sample = [] }, { selectorsFor = generateSelectors } = {}) {
+export function buildValuesAction(elements, { target, labels = [], froms = [], rules = [], sample = [] }, { selectorsFor = selectorsWithoutValue } = {}) {
   const each = (elements || []).map((el, i) => ({ label: String(labels[i] || '').slice(0, 60), locators: selectorsFor(el), from: froms[i] === 'value' ? 'value' : 'text' })).filter(v => v.locators.length);
   if (!each.length) return null;
   sequenceCounter++;
@@ -585,7 +586,7 @@ export function buildValuesAction(elements, { target, labels = [], froms = [], r
 // "Compare values…" (`assert-compare`, replay/compareCheck.js): a relation between values
 // that were pointed at. `values` here still hold their ELEMENTS (`el`, and for a list its
 // `container`); the step holds each one's selectors.
-export function buildCompareAction({ left, op, right, as = 'number', dateOrder = null }, { selectorsFor = generateSelectors } = {}) {
+export function buildCompareAction({ left, op, right, as = 'number', dateOrder = null }, { selectorsFor = selectorsWithoutValue } = {}) {
   const place = (v) => {
     if (v.kind === 'value') return { kind: 'value', label: String(v.label || ''), value: String(v.value ?? '') };
     if (v.kind === 'list') return { kind: 'list', label: String(v.label || ''), agg: v.agg === 'count' ? 'count' : 'sum', locators: selectorsFor(v.container), items: { selector: v.items.selector }, ...(v.part && v.part.selector ? { part: { selector: v.part.selector } } : {}) };
@@ -657,7 +658,7 @@ export function buildPageHealthAction({ rules }) {
 // `label`: the name as the person typed it ("cart count"), for every place a person reads
 // it; `name` is the form the engines use (CART_COUNT). `sample`: what the value read when
 // it was remembered, for the step's own line ("Remember cart count: “1”").
-export function buildRememberAction(element, { name, from = 'text', attribute = null, pattern = null, target = '', label = '', sample = '' }, { selectorsFor = generateSelectors } = {}) {
+export function buildRememberAction(element, { name, from = 'text', attribute = null, pattern = null, target = '', label = '', sample = '' }, { selectorsFor = from === 'attribute' ? generateSelectors : selectorsWithoutValue } = {}) {
   const selectors = selectorsFor(element);
   sequenceCounter++;
   const spec = { name: String(name || ''), from, target: String(target || '') };
