@@ -21,6 +21,9 @@
 //   { kind: 'text', op, value?, dateOrder?, of?, matchCase?, exact? }  the text it shows; op: valueCompare.js VALUE_OPS;
 //                                                          `of: 'content'`: the text it holds, as the page wrote it
 //                                                          (shown or not, before a style turns it into capitals);
+//                                                          without it, an element that is not shown says nothing: a
+//                                                          recorded check of its text fails and says it is hidden
+//                                                          (`facts.textHidden`: desktop app 1.1.64, recorder 1.0.60);
 //                                                          `exact: true` (equals, notEquals, contains, notContains):
 //                                                          spaces and line breaks count as they are, none dropped at
 //                                                          the ends or taken as one (desktop app 1.1.40, recorder 1.0.30)
@@ -119,6 +122,21 @@ export function readElementFacts(el, options) {
   const collapse = (s) => String(s == null ? '' : s).replace(/\s+/g, ' ').trim();
   let text = '';
   try { text = collapse(typeof el.innerText === 'string' ? el.innerText : el.textContent).slice(0, 4000); } catch (e) { text = ''; }
+  // Whether it is switched off (display: none, itself or anything around it), when asked (`options.shownText`). Of
+  // such an element innerText answers all it holds, as if it could be read; of everything else that cannot be seen
+  // (visibility, a closed section) it answers nothing by itself. The box is not measured: text can stand outside of a
+  // box that has no height, and an element without a box of its own (display: contents) shows its text.
+  let textHidden;
+  if (options && options.shownText) {
+    textHidden = false;
+    try {
+      const win = el.ownerDocument.defaultView;
+      for (let e = el; e && !textHidden;) {
+        if (win.getComputedStyle(e).display === 'none') textHidden = true;
+        e = e.assignedSlot || e.parentElement || (e.getRootNode && e.getRootNode().host) || null;
+      }
+    } catch (e) { /* read as shown */ }
+  }
   // The text it holds, as the page wrote it: not what a style makes of it on the screen.
   let content = '';
   try { content = secretField ? '' : collapse(tag === 'input' && /^(submit|button|reset)$/.test(el.type) ? el.value : el.textContent).slice(0, 4000); } catch (e) { content = ''; }
@@ -239,6 +257,7 @@ export function readElementFacts(el, options) {
   }
   const facts = { tag, classes, attributes, enabled, htmlDisabled, checked, visible, counts, text, content, value, raw, filled, resolved, valueKind, focused, styles, size, windowSize, outside, inView, properties };
   if (seen !== undefined) facts.seen = seen;
+  if (textHidden) facts.textHidden = true;
   if (scroll) facts.scroll = scroll;
   if (options && options.exact) { facts.exactText = exactText; facts.exactContent = exactContent; }
   return facts;
@@ -267,7 +286,20 @@ export function styleNamesOf(rules) {
 // Both, as the options readElementFacts takes.
 export function factOptionsOf(rules) {
   const names = [...new Set((rules || []).filter(r => r && r.kind === 'property' && PROPERTY_NAME.test(String(r.name))).map(r => r.name))];
-  return { countSelectors: countSelectorsOf(rules), styleNames: styleNamesOf(rules), ...(names.length ? { propertyNames: names } : {}), ...((rules || []).some(seenRule) ? { seen: true } : {}), ...((rules || []).some(scrollRule) ? { scroll: true } : {}), ...((rules || []).some(exactRule) ? { exact: true } : {}) };
+  return { countSelectors: countSelectorsOf(rules), styleNames: styleNamesOf(rules), ...(names.length ? { propertyNames: names } : {}), ...((rules || []).some(seenRule) ? { seen: true } : {}), ...((rules || []).some(scrollRule) ? { scroll: true } : {}), ...((rules || []).some(exactRule) ? { exact: true } : {}), ...(asksShownText(rules) ? { shownText: true } : {}) };
+}
+// A check of the text an element shows. Not where the same check says the element is hidden, or may be: then its text
+// is meant as it stands in the page. (The runner leaves it out for a step that came from code: code reads hidden text.)
+const mayBeHidden = (r) => !!r && r.kind === 'state' && (r.name === 'hidden' || r.name === 'present');
+const asksShownText = (rules) => (rules || []).some(r => r && r.kind === 'text' && r.of !== 'content') && !(rules || []).some(mayBeHidden);
+export const HIDDEN_TEXT = 'it is hidden, so its text cannot be seen';
+// Whether a missed check missed because the element is hidden: then a copy of it that is shown is looked for.
+export const missedAsHidden = (results) => (results || []).some(r => r && !r.passed && String(r.actual).startsWith(HIDDEN_TEXT));
+// Whether a copy that is shown is as sure to be the element as the hidden one was: most of the step's ways of finding
+// it lead there, or as many as led to the hidden one. (What only looks like it is not taken.)
+export function sureCopy({ strong, agree, valid }, hiddenLog) {
+  const before = ((hiddenLog && hiddenLog.attempts) || []).filter(a => a && (a.outcome === 'used' || a.outcome === 'agree')).length;
+  return strong === true && (agree * 2 > valid || (before > 0 && agree >= before));
 }
 // A text compared letter for letter, spaces and line breaks as they are (`exact: true`): the text a
 // person sees (line breaks where the page breaks the line), or, with `of: 'content'`, the text the
@@ -463,19 +495,22 @@ export function evaluateElementRule(rule, facts) {
     return { passed, actual: `there ${count === 1 ? 'is' : 'are'} ${count}` };
   }
   if (exactRule(r)) {
-    const own = r.of === 'content' ? f.exactContent : f.exactText;
+    const unseen = f.textHidden === true && r.of !== 'content';
+    const own = r.of === 'content' ? f.exactContent : unseen ? '' : f.exactText;
     if (typeof own !== 'string') return { passed: false, actual: 'its spaces and line breaks could not be read' };
     const have = exactLines(own), want = exactLines(r.value);
     let passed;
     if (r.op === 'equals' || r.op === 'notEquals') passed = (have === want) === (r.op === 'equals');
     else passed = (r.matchCase === true ? have.includes(want) : have.toLowerCase().includes(want.toLowerCase())) === (r.op === 'contains');
-    return { passed, actual: have === '' ? 'it shows no text' : `it reads ${showExact(have)}` };
+    return { passed, actual: unseen ? HIDDEN_TEXT : have === '' ? 'it shows no text' : `it reads ${showExact(have)}` };
   }
   if (r.kind === 'text') {
-    const own = r.of === 'content' ? f.content : f.text;
+    // An element that is hidden shows no text, whatever stands in it.
+    const unseen = f.textHidden === true && r.of !== 'content';
+    const own = r.of === 'content' ? f.content : unseen ? '' : f.text;
     const text = own == null ? '' : String(own);
     const c = compareValue(r.op, text, r.value, { dateOrder: r.dateOrder, matchCase: r.matchCase === true });
-    return { passed: c.passed, actual: c.note || (text === '' ? 'it shows no text' : `it reads “${clipText(text)}”`) };
+    return { passed: c.passed, actual: unseen ? HIDDEN_TEXT : c.note || (text === '' ? 'it shows no text' : `it reads “${clipText(text)}”`) };
   }
   if (r.kind === 'value') {
     if (f.valueKind === 'secret') {

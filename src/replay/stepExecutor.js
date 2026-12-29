@@ -21,7 +21,7 @@ import { ensureAxe, axeContext, EXTENSION_EXCLUDE, EXTENSION_PARTS } from './axe
 import { wordsOf, wordsMissing, onlyItsPlace } from './wordsFit.js';
 import { findKindInPage } from './kindInPage.js';
 import { kindFor, isNamed, kindTimeout, kindSettles, kindMissing, FINAL } from './kindUse.js';
-import { readElementFacts, parseElementSpec, factOptionsOf, evaluateElementRules, absentCheck, absentResult, elementFailureMessage, ELEMENT_HAS_TIMEOUT_MS, parseRememberSpec, rememberFrom, rememberFailureMessage } from './elementFacts.js';
+import { readElementFacts, parseElementSpec, factOptionsOf, evaluateElementRules, missedAsHidden, sureCopy, absentCheck, absentResult, elementFailureMessage, ELEMENT_HAS_TIMEOUT_MS, parseRememberSpec, rememberFrom, rememberFailureMessage } from './elementFacts.js';
 import { emptiedBy, emptiedNote, parsePageSpec, judgePage, textInPage, textThere, aboutTag, tagNever, tagsInPage, askTags, tagClock, pageFailureMessage, compareValue, parseNumber, evalNumberExpression } from './valueCompare.js';
 import { parseConditionSpec, conditionHolds, conditionWords, lastRoundWarning, judgeValueCondition, CONDITION_WAIT_MS } from './conditions.js';
 import { readPageHealth, parseHealthSpec, healthReadOptions, needsErrors, needsLoad, evaluateHealthRules, healthFailureMessage, healthWarningMessage, HEALTH_LOAD_WAIT_MS } from './pageHealth.js';
@@ -153,6 +153,40 @@ async function findNamedOrKind(action, locators, use, timeoutMs, options) {
   throw Object.assign(new Error(kindMissing(timeoutMs, use)), { locatorLog: buildLocatorLog(locators, -1, outcomes, startedAt) });
 }
 
+// One look at the page: what each way of finding the element matches now, and which one most of them agree on.
+function voteNow(locators, attached, words) {
+  const relaxedUsed = [];
+  let closest = null;
+  let matches = locators.map((selector, i) => {
+    let all;
+    try { all = queryAllStrict(selector); } catch { return null; }
+    // Nothing reads exactly what was recorded: the same place, with the words that stay.
+    if (!all.length && words && words.relaxed[i]) {
+      try { all = queryReading(words.relaxed[i], words); relaxedUsed[i] = all.length > 0; } catch { all = []; }
+    }
+    all = all.filter(el => !el.closest || !el.closest(EXTENSION_UI));
+    return { all, visible: attached ? all.filter(el => el instanceof Element) : all.filter(isVisible) };
+  });
+  if (words) { const r = keepFitting(matches, words); matches = r.matches; closest = r.closest; }
+  const choice = chooseByConsensus(matches);
+  if (!choice) return { matches, closest, relaxedUsed, choice };
+  const agree = choice.outcomes.filter(o => o === 'used' || o === 'agree').length;
+  const valid = choice.outcomes.filter(o => o !== 'invalid').length;
+  return { matches, closest, relaxedUsed, choice, agree, valid, strong: choice.selectorIndex === 0 || agree * 2 > valid, outcomes: choice.outcomes.map((outcome, i) => ({ outcome, matches: matches[i] ? matches[i].all.length : undefined })) };
+}
+
+// A check found its element hidden: a copy of it that is shown now, or null. The runner's shownCopy (selfHealingLocator.js).
+function shownCopy(action, hidden, words) {
+  const all = locatorsOf(action), use = kindFor(action, all), locators = use ? use.named : all;
+  if (!locators.length) return null;
+  const startedAt = Date.now(), vote = voteNow(locators, false, use ? null : words);
+  if (!vote.choice || !sureCopy(vote, hidden.locatorLog)) return null;
+  const log = buildLocatorLog(locators, vote.choice.selectorIndex, vote.outcomes, startedAt);
+  log.consensus = { votes: vote.choice.votes, dissent: vote.choice.dissent };
+  if (vote.relaxedUsed[vote.choice.selectorIndex]) log.used = words.relaxed[vote.choice.selectorIndex];
+  return { el: vote.choice.element, selectorUsed: log.used, locatorLog: log };
+}
+
 export async function findElement(action, timeoutMs = STEP_TIMEOUT_MS, options = {}) {
   const locators = locatorsOf(action);
   if (locators.length === 0) throw new Error('This step does not say what to look for on the page. Record the step again.');
@@ -168,24 +202,11 @@ export async function findElement(action, timeoutMs = STEP_TIMEOUT_MS, options =
   let graceWaited = false;
   let outcomes = [];
   for (;;) {
-    const relaxedUsed = [];
-    let matches = locators.map((selector, i) => {
-      let all;
-      try { all = queryAllStrict(selector); } catch { return null; }
-      // Nothing reads exactly what was recorded: the same place, with the words that stay.
-      if (!all.length && words && words.relaxed[i]) {
-        try { all = queryReading(words.relaxed[i], words); relaxedUsed[i] = all.length > 0; } catch { all = []; }
-      }
-      all = all.filter(el => !el.closest || !el.closest(EXTENSION_UI));
-      return { all, visible: attached ? all.filter(el => el instanceof Element) : all.filter(isVisible) };
-    });
-    if (words) { const r = keepFitting(matches, words); matches = r.matches; closest = r.closest; }
-    const choice = chooseByConsensus(matches);
+    const vote = voteNow(locators, attached, words), { matches, relaxedUsed, choice } = vote;
+    if (words) closest = vote.closest;
     if (choice) {
-      const agree = choice.outcomes.filter(o => o === 'used' || o === 'agree').length;
-      const valid = choice.outcomes.filter(o => o !== 'invalid').length;
-      const strong = choice.selectorIndex === 0 || agree * 2 > valid;
-      outcomes = choice.outcomes.map((outcome, i) => ({ outcome, matches: matches[i] ? matches[i].all.length : undefined }));
+      const { strong } = vote;
+      outcomes = vote.outcomes;
       if (strong || Date.now() >= graceEnd) {
         const log = buildLocatorLog(locators, choice.selectorIndex, outcomes, startedAt);
         log.consensus = { votes: choice.votes, dissent: choice.dissent };
@@ -1407,20 +1428,26 @@ export async function executeStep(action, ctx = {}) {
           if (!gone) throw Object.assign(new Error(elementFailureMessage(spec.target, results)), { locatorLog, details: visualComparison });
           return { ok: true, selectorUsed: null, locatorLog, visualComparison };
         }
-        const { el, selectorUsed, locatorLog } = await findElement(action, ASSERT_TIMEOUT_MS, { state: 'attached', words: wordsOf(action, locatorsOf(action)) });
+        const words = wordsOf(action, locatorsOf(action));
+        let found = await findElement(action, ASSERT_TIMEOUT_MS, { state: 'attached', words });
         const factOptions = factOptionsOf(spec.rules);
+        if (action.code && typeof action.code === 'object') delete factOptions.shownText;   // code reads hidden text
         const timeoutMs = Number.isFinite(Number(spec.timeoutMs)) ? Number(spec.timeoutMs) : ELEMENT_HAS_TIMEOUT_MS;
         const deadline = Date.now() + timeoutMs;
-        let results = [];
+        let results = [], copied = false;
         for (;;) {
+          const { el, selectorUsed, locatorLog } = found;
           results = el.isConnected
             ? evaluateElementRules(spec.rules, readElementFacts(el, factOptions))
             : spec.rules.map(rule => ({ rule, words: '', passed: false, actual: 'it was no longer on the page' }));
           if (results.every(r => r.passed)) return { ok: true, selectorUsed, locatorLog, visualComparison: { kind: 'element', target: spec.target || null, results } };
+          // Its text is hidden: when the page shows a copy of it, that one is meant. Judged at once the first time.
+          const copy = missedAsHidden(results) ? shownCopy(action, found, words) : null;
+          if (copy) { found = copy; if (!copied) { copied = true; continue; } }
           if (Date.now() >= deadline) break;
           await sleep(200);
         }
-        throw Object.assign(new Error(elementFailureMessage(spec.target, results)), { locatorLog, details: { kind: 'element', target: spec.target || null, results } });
+        throw Object.assign(new Error(elementFailureMessage(spec.target, results)), { locatorLog: found.locatorLog, details: { kind: 'element', target: spec.target || null, results } });
       }
       // "Remember a value": the runner's handleRemember (elementFacts.js rememberFrom). The
       // value goes back to BrowserRunner, which puts it into the steps that follow.

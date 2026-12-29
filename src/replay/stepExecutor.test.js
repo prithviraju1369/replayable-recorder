@@ -694,6 +694,24 @@ describe('text, current value and focus rules', () => {
   });
 });
 
+// The runner's hiddenText.test.js has the same cases in a real browser.
+describe('the text of something hidden', () => {
+  const says = (sels, rules, over = {}) => ({ action_type: 'assert-element-has', ...Object.fromEntries(sels.map((l, i) => [`locator_value_${i + 1}`, l])), value: JSON.stringify({ target: '“Status”', rules, timeoutMs: 100 }), ...over });
+  const PAID = { kind: 'text', op: 'equals', value: 'Paid' };
+  test('fails and says it is hidden; what is meant to be hidden, held or from code passes as before', async () => {
+    document.body.innerHTML = '<div style="display:none"><p id="a">Paid</p></div>';
+    assert.equal((await executeStep(says(['#a'], [PAID]))).error, '“Status”: text should be “Paid” (it is hidden, so its text cannot be seen)');
+    for (const step of [says(['#a'], [{ ...PAID, of: 'content' }]), says(['#a'], [{ kind: 'state', name: 'present' }, PAID]), says(['#a'], [PAID], { code: { locator: { css: '#a' } } }), says(['#a'], [{ kind: 'text', op: 'notContains', value: 'Paid' }])]) { const r = await executeStep(step); assert.equal(r.ok, true, r.error); }
+  });
+  test('a copy that is shown is judged instead, never what only looks like it', async () => {
+    document.body.innerHTML = '<nav style="display:none"><b class="s" data-hidden>Paid</b></nav><main><b class="s">Paid</b></main>';
+    const r = await executeStep(says(['.s', '//b[@class="s"]'], [PAID]));
+    assert.equal(r.ok, true, r.error); assert.equal(r.visualComparison.results[0].actual, 'it reads “Paid”');
+    document.body.innerHTML = '<p id="status" class="line" style="display:none" data-hidden>Paid</p><p class="line">Paid</p>';
+    assert.match((await executeStep(says(['#status', '//p[@id="status"]', '.line'], [PAID]))).error, /it is hidden, so its text cannot be seen/);
+  });
+});
+
 describe('remember', () => {
   const remember = (sel, spec) => ({ action_type: 'remember', locator_value_1: sel, value: JSON.stringify({ target: sel, timeoutMs: 200, ...spec }) });
   test('hands back the value under its name: text, a part of it, what a field holds, a detail', async () => {
