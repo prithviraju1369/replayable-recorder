@@ -909,7 +909,8 @@ export function nameSaidOnce(target, rules = []) {
 }
 export function elementHasSentence(spec, { all = false } = {}) {
   const rules = Array.isArray(spec && spec.rules) ? spec.rules : [];
-  const named = (spec && spec.target) || 'something on the page';
+  // Recorded before 1.0.58, a text could be named by a mark drawn beside it ("“✓”"): that is no name.
+  const named = String((spec && spec.target) || 'something on the page').replace(/^“[^\p{L}\p{N}”]+”$/u, 'the text');
   const target = nameSaidOnce(named, rules);
   if (!rules.length) return target;
   // Its own words are all the check is about, and it sits in nothing that names it: "the

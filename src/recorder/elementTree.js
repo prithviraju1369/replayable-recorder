@@ -141,7 +141,8 @@ export function seenName(el) {
 export function labelBefore(el) {
   const prev = el.previousElementSibling;
   const t = prev ? fullText(prev) : '';
-  if (!prev || !t || t.length > 30 || /\d/.test(t)) return '';
+  // A mark drawn beside it ("✓", "•") names nothing: the thank-you heading was called "✓".
+  if (!prev || !t || t.length > 30 || /\d/.test(t) || !/\p{L}/u.test(t)) return '';
   const tag = tagName(el);
   if (tag === 'td' || tag === 'dd' || /^(label|span|dt|th|td|strong|b|small|em)$/.test(tagName(prev)) || /[:：]$/.test(t)) return clip(t.replace(/[:：]\s*$/, ''));
   return '';

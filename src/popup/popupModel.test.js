@@ -269,3 +269,9 @@ test('plain sentences say "is shown", never "visible", "hidden" or "element"', (
     }
   }
 });
+
+test('a text named by a mark is said as the text, and "does not say" stays what it is', async () => {
+  const { elementHasSentence: f } = await import(new URL('../services/stepWords.js', import.meta.url)), rule = (op, value) => [{ kind: 'text', op, value }];
+  assert.equal(f({ target: '“✓”', rules: rule('equals', 'Thank you, Emma') }), 'the text says “Thank you, Emma”');
+  assert.match(f({ target: '“✓”', rules: rule('notContains', 'Sorry') }), /^the text .*not.*“Sorry”/); assert.equal(f({ target: '“Total”', rules: rule('equals', '5') }), '“Total” says “5”');
+});

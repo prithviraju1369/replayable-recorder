@@ -434,3 +434,10 @@ test('the number beside a link’s own word is the link’s, never the menu’s 
   assert.equal(plainTarget(window.document.getElementById('a')), 'the number on the basket');
   assert.doesNotMatch(plainTarget(window.document.getElementById('b')), /main/i);
 });
+
+test('a mark drawn beside a heading is not its name', async () => {
+  const { plainTarget, labelBefore } = await import('./elementTree.js');
+  const { window } = new JSDOM('<body><section><span aria-hidden="true">✓</span><h1 id="a">Thank you, Emma</h1><span>Total</span><b id="b">Free</b></section></body>');
+  assert.equal(labelBefore(window.document.getElementById('a')), ''); assert.match(plainTarget(window.document.getElementById('a')), /^heading “Thank you, Emma”/);
+  assert.equal(plainTarget(window.document.getElementById('b')), '“Total”');
+});
