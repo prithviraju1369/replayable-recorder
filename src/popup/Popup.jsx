@@ -863,7 +863,7 @@ function Popup() {
             {mode === 'account' ? (
               <>
                 <button className="btn btn-primary btn-lg btn-block" onClick={handleSignIn} disabled={busy}>
-                  {busy ? <><span className="spinner spinner-on-brand" aria-hidden="true" />Opening…</> : 'Sign in or create a free account'}
+                  {busy ? <><span className="spinner spinner-on-brand" aria-hidden="true" />Opening…</> : 'Sign in or create an account'}
                 </button>
                 <p className="hero-foot hero-foot-center">Opens Replayable in a new tab. Already use Replayable on the web? Use the same account.</p>
               </>
