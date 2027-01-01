@@ -548,8 +548,8 @@ function wireSyncStatus() {
 // the backend, and reported to the service worker (badge; and, for the kinds that can
 // cause a page load, the time the next page's navigation step is judged against).
 // Nothing is said on the page when a step is recorded: the person is testing their site,
-// not reading ours (owner, 2026-12-18: "we should be in the background observing, not
-// populate messages to users"). A typed password is kept as a secret without a note about
+// not reading ours (the recorder stays in the background: it watches and
+// does not talk). A typed password is kept as a secret without a note about
 // it, a download is a step without a note about it; both read plainly in the popup's list
 // and on the test's page.
 function recordStep(action, { undoable = true, element = null } = {}) {
@@ -810,8 +810,7 @@ async function copyLastStep() {
 }
 
 // An undo, and a check that was added, are confirmed where the person already looks: the
-// step counter changes and blinks once. No note in the corner (owner, 2026-12-15 and again
-// 2026-12-18).
+// step counter changes and blinks once. No note in the corner.
 function flashStepCount() {
   try {
     const el = document.querySelector('#qa-capture-overlay')?.shadowRoot?.querySelector('[data-testid="step-count"]') || document.querySelector('#qa-capture-overlay [data-testid="step-count"]');
@@ -1513,8 +1512,8 @@ function showSavedBanner({ sessionId = null, title = '', steps = null, added = f
   bar.append(close);
   (document.body || document.documentElement).appendChild(bar);
   savedBanner = bar;
-  // A few seconds on screen (it stayed a minute and lay on the page's header: the owner,
-  // 2026-12-15), longer while the pointer is on it, counted only while the person can see the page (after Stop the
+  // A few seconds on screen (it once stayed a minute and lay on the page's header),
+  // longer while the pointer is on it, counted only while the person can see the page (after Stop the
   // dashboard opens in another tab: the line waits for them here).
   // The pointer often rests where Stop was, which is where this line appears: it waits for
   // the pointer once, not for ever.
@@ -2150,7 +2149,7 @@ function showAssertionFeedback(element, action, detail = null) {
 }
 // A check that was added is shown, not said: the ring above on what was checked, and the
 // step counter going up with a blink. The note in the corner ("Check added: …", then
-// "2 checks added") repeated what the card had just shown (owner, 2026-12-18). A check
+// "2 checks added") repeated what the card had just shown. A check
 // that is not true on the page now was already marked so on its card, where "Add anyway"
 // was pressed.
 function addingWith(_notNow, add) { add(); }

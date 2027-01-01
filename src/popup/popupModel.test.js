@@ -84,7 +84,6 @@ test('runPlan: this browser only when nothing else can take it, with the reason 
   assert.match(runPlan(none({ computers: 0 })).line, /No computer is connected yet\./);
   assert.match(runPlan(none({ reason: 'localhost' })).line, /a site on this computer/);
   assert.match(runPlan(none({ reason: 'private-address' })).line, /your own network/);
-  assert.match(runPlan(none({ reason: 'credits' })).line, /cloud minutes are used up/);
 });
 
 test('runPlan: on request this browser wins; an answer that could not be read leaves it to the platform', () => {

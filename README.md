@@ -19,17 +19,25 @@ By default the extension talks to a Replayable server on this computer
 server elsewhere, build with:
 
 ```bash
-REPLAY_API_URL=https://replayable.your-company.example \
-REPLAY_DASHBOARD_URL=https://replayable.your-company.example npm run build
+REPLAY_API_URL=https://replayable.your-company.example npm run build
 ```
 
+The dashboard is expected at the same address. When it has another one, add
+`REPLAY_DASHBOARD_URL=https://…` to the same command.
+
 `npm run dev` rebuilds on every change; `npm run package` writes a zip of `dist`.
+
+To try it out, record the practice shop that comes with the server:
+<http://localhost:4400/demo>. The dashboard's own pages are never recorded.
 
 ## Tests
 
 ```bash
 npm test
 ```
+
+Some tests compare files with the server's repository and are skipped when it is not beside this
+one (`../replayable`).
 
 ## Licence
 

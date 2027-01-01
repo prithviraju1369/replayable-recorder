@@ -12,7 +12,7 @@ export function originsToForget(options, own = [], agreed = []) {
   const wanted = (Array.isArray(options?.clean?.origins) ? options.clean.origins : []).filter(o => /^https?:\/\//.test(o));
   if (wanted.some(o => !hosts.has(hostOf(o)))) return [];
   // Storage goes for these very addresses, cookies for the whole site they are on. The dashboard keeps its
-  // sign-in in its storage, so a test of replayable.com leaves localhost:3000 signed in.
+  // sign-in in its storage, so a test of the practice shop on localhost:4400 leaves localhost:3000 signed in.
   return wanted.some(o => kept.has(hostOf(o))) ? [] : wanted;
 }
 

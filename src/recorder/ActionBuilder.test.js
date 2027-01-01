@@ -274,9 +274,9 @@ describe('buildTextAssertionAction', () => {
 
   test('puts normalised text in value — the runner matches with getByText and ignores locators', () => {
     const el = makeElement('greeting', 'h1');
-    const action = buildTextAssertionAction(el, '  Welcome   back,\n  Pritu  ', 'assert-text-visible');
+    const action = buildTextAssertionAction(el, '  Welcome   back,\n  Maria  ', 'assert-text-visible');
     assert.equal(action.actionType, 'assert-text-visible');
-    assert.equal(action.value, 'Welcome back, Pritu');
+    assert.equal(action.value, 'Welcome back, Maria');
   });
 
   test('supports the negative variant', () => {

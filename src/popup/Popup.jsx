@@ -424,7 +424,6 @@ function Popup() {
     setAccount({
       label: info.user?.email || 'Signed in with a key',
       orgName: info.org?.name || '',
-      plan: info.org?.plan || null,
       orgId: info.org?.id || null,
       orgs: (info.orgs || []).map(o => ({ id: o.id, name: o.name })),
       type: info.type,
@@ -666,7 +665,7 @@ function Popup() {
       selectProject(project);
       setNewProjectName(''); setShowNewProject(false);
     } catch (err) {
-      setError(err.code === 'CAP_REACHED' ? `${err.message} See Plan and usage on the dashboard.` : (err.message || 'Could not create the project'));
+      setError(err.message || 'Could not create the project');
     } finally { setCreatingProject(false); }
   }
 
@@ -691,7 +690,7 @@ function Popup() {
         try {
           project = await SyncService.createProject({ name: firstProjectName(tabPage?.host) });
         } catch (err) {
-          throw new Error(err.code === 'CAP_REACHED' ? `${err.message} See Plan and usage on the dashboard.` : (err.message || 'Could not create a project for this test'));
+          throw new Error(err.message || 'Could not create a project for this test');
         }
         setProjects(prev => [project, ...prev.filter(p => p.id !== project.id)]);
         selectProject(project);
@@ -1031,7 +1030,7 @@ function Popup() {
           {(runState === 'started' || runState === 'queued') && <p className="result-text" role="status">{startedText(runWhere, { queued: runState === 'queued' })}</p>}
           {runState === 'browser' && <p className="result-text" role="status">Running in a new {runInNewWindow ? 'window' : 'tab'} of this browser. Results open in the dashboard when it finishes.</p>}
           {/* The next thing most people do after a test is saved is record the next one: that is
-              the filled button, and running this one sits under it (owner, 2026-12-18). It
+              the filled button, and running this one sits under it. It
               leads to the start screen, where the page to record is chosen. */}
           <button type="button" className="btn btn-primary btn-lg btn-block" onClick={recordAnother} data-qa-record-new><Glyph name="record" />Record a new test</button>
           <button className="btn btn-secondary btn-lg btn-block" onClick={runSaved} disabled={runState === 'starting'} title={plan.line || 'Replayable picks where it runs'} data-qa-run data-where={plan.where}>
@@ -1344,7 +1343,7 @@ function Switcher({ open, onOpenChange, account, projects, selected, onSelect, o
     <div className="switcher">
       <button ref={triggerRef} id="project-select" type="button" className={`switcher-btn${open ? ' is-open' : ''}`} aria-haspopup="menu" aria-expanded={open}
         aria-label={`Workspace ${orgName}, project ${selected?.name || 'none'}. Change`} onClick={() => onOpenChange(!open)}>
-        <span className="switcher-org">{orgName}{account?.plan ? <span className="switcher-plan">{account.plan.replace('_', ' + ')}</span> : null}</span>
+        <span className="switcher-org">{orgName}</span>
         <span className="switcher-project">{selected?.name || (projects.length ? 'Choose a project' : 'No projects yet')}<Chevron /></span>
       </button>
       {open && (
@@ -1411,12 +1410,12 @@ function AccountMenu({ open, onOpenChange, account, onSignOut, onOpen }) {
             <span className="avatar" aria-hidden="true">{initial}</span>
             <span className="menu-who-text">
               <span className="menu-who-label" title={account.label}>{account.label}</span>
-              {account.orgName && <span className="menu-item-sub">{account.orgName}{account.plan ? ` · ${account.plan.replace('_', ' + ')} plan` : ''}</span>}
+              {account.orgName && <span className="menu-item-sub">{account.orgName}</span>}
             </span>
           </div>
           <div className="menu-sep" role="separator" />
           <button type="button" role="menuitem" className="menu-item" onClick={() => onOpen('/settings')}><Glyph name="gear" /><span className="menu-item-text">Settings</span><Glyph name="external" /></button>
-          <button type="button" role="menuitem" className="menu-item" onClick={() => onOpen('/plan')}><Glyph name="grid" /><span className="menu-item-text">Plan and usage</span><Glyph name="external" /></button>
+          <button type="button" role="menuitem" className="menu-item" onClick={() => onOpen('/settings#usage')}><Glyph name="grid" /><span className="menu-item-text">Usage</span><Glyph name="external" /></button>
           <div className="menu-sep" role="separator" />
           <button type="button" role="menuitem" className="menu-item" onClick={onSignOut}><Glyph name="signout" /><span className="menu-item-text">Sign out</span></button>
         </div>

@@ -1,6 +1,6 @@
 // How a design check is reported, the same in every place a test runs. The block between
 // the "shared core" markers is the same text as the platform's
-// qa-automation-main/runner/src/engine/visualChecker.js (mirrors.test.js compares them):
+// replayable/runner/src/engine/visualChecker.js (mirrors.test.js compares them):
 // the parts of a check, whose choice of things it compares, the report and its sentences.
 import { compareProperties, normalizeThings, normalizeGroups, thingsOfGroups, thingOf, DEFAULT_THINGS } from '../inspector/PropertyComparator.js';
 

@@ -1,4 +1,4 @@
-// "Turn this step off" (the test page's step menu; `actions.turned_off`, migration 131): the step
+// "Turn this step off" (the test page's step menu; `actions.turned_off`): the step
 // stays in the test and a run leaves it out. It is reported `skipped` with the sentence below, so the
 // run page says so; nothing of it is done, nothing is waited for, and the run's verdict is what the
 // other steps make it. A check that is turned off is no passed check. Switched on again, the step runs

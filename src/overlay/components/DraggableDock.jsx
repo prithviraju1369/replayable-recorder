@@ -61,7 +61,7 @@ export default function DraggableDock({ position, onMoved, children }) {
   // Docked, it rests at the bottom of the window, in the middle. A site keeps what a
   // person presses most at the top: its menu, its search, the account, the basket; the
   // toolbar docked top right sat exactly on a shop's basket until it had looked and moved
-  // (independent review, 2026-12-18; the owner: "we should be in the background").
+  // (the recorder stays in the background).
   //
   // It steps aside by itself only for something a person clicks that STAYS there
   // (pageControls.js staysPut: a cookie bar's buttons, a menu bar at the bottom, a chat

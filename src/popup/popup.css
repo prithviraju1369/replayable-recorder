@@ -41,7 +41,6 @@ body { margin: 0; background: var(--qa-surface-bg); color: var(--qa-surface-text
 .switcher-btn { display: flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: 0; width: 100%; min-width: 0; height: 40px; padding: 0 8px; background: transparent; border: 1px solid transparent; border-radius: var(--qa-radius-md); color: var(--qa-surface-text); text-align: left; cursor: pointer; transition: background-color 140ms ease-out, border-color 140ms ease-out; }
 .switcher-btn:hover, .switcher-btn.is-open { background: var(--qa-surface-card); border-color: var(--qa-surface-border); }
 .switcher-org { display: flex; align-items: center; gap: 6px; max-width: 100%; font-size: 11px; font-weight: 500; line-height: 15px; color: var(--qa-surface-textMuted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.switcher-plan { padding: 0 5px; border-radius: var(--qa-radius-pill); background: var(--qa-surface-raised); box-shadow: inset 0 0 0 1px var(--qa-surface-border); font-size: 10px; line-height: 14px; text-transform: capitalize; }
 .switcher-project { display: flex; align-items: center; gap: 4px; max-width: 100%; font-size: 14px; font-weight: 600; line-height: 19px; letter-spacing: -0.015em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .chevron { width: 14px; height: 14px; flex-shrink: 0; color: var(--qa-surface-textSubtle); }
 .switcher-btn.is-open .chevron { transform: rotate(180deg); }

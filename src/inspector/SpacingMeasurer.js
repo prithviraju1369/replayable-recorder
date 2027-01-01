@@ -67,7 +67,7 @@ class SpacingMeasurer {
   _showModeIndicator() {
     this._hideModeIndicator();
     // (No frame round the window any more: the crosshair and the line under the toolbar say
-    // the mode, and the frame was one more layer on the page: the owner, 2026-12-15.)
+    // the mode, and the frame was one more layer on the page.)
     const style = document.createElement('style');
     style.id = MODE_STYLE_ID;
     style.textContent = `

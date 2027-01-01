@@ -3,7 +3,7 @@ import { chrome } from '../../design/ui.js';
 import { cardMoveBar } from './cardKit.js';
 
 // The top of every small card: a thin handle (it was a 22-pixel bar with the word "Move" on
-// every card: the owner, 2026-12-15, "some layers are unnecessary"; its tooltip says what it does). A card can lie on something the person
+// every card, "some layers are unnecessary"; its tooltip says what it does). A card can lie on something the person
 // wants to click next (a page packed with buttons has no free place for it); the bar says
 // that it can be dragged out of the way, which the bare title of the card did not (third
 // review round, 2026-12-07). `drag`: what useCardPlace hands back for the handle.

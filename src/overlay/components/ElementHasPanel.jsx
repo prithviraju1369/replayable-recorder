@@ -7,7 +7,7 @@ import { COMPARE_CHOICES, EXPECTED_HINT } from './compareChoices.js';
 import Icon from './Icons.jsx';
 import PartList, { linkButtonStyle } from './PartList.jsx';
 
-// "Element has…", suggestions first (owner's review 2026-11-28: the panel listed the
+// "Element has…", suggestions first (the panel once listed the
 // page's own structure and some twenty facts, most of them for a developer, and a person
 // who wanted "the price says $29.99" could not find their line).
 //   1. "You clicked": the part in the words a person sees (“$29.99”, the button “Add to

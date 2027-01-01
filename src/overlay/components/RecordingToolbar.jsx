@@ -110,8 +110,8 @@ export default function RecordingToolbar({
           <span style={{ position: 'absolute', inset: 0, borderRadius: '50%', background: stateColor, boxShadow: `0 0 0 1px ${alpha(T.neutral[950], 0.4)}`, animation: isPaused || failed ? 'none' : 'qa-rec-pulse 1.6s ease-in-out infinite' }} />
         </span>
         {/* A short "Rec" beside the pulsing dot while recording (the whole word made the bar
-            a fifth wider (the owner, 2026-12-15:
-            "we should not occupy the majority of screen"). Screen readers still hear it. */}
+            a fifth wider (the bar takes
+            as little of the screen as it can). Screen readers still hear it. */}
         {(isPaused || failed)
           ? <span data-testid="rec-state" style={{ minWidth: '50px', color: isPaused ? T.status.warning.dark.fg : T.status.danger.dark.fg, fontSize: font.size.sm, fontWeight: font.weight.semibold, letterSpacing: '-0.005em' }}>{stateLabel}</span>
           : <span data-testid="rec-state" aria-label={stateLabel} style={{ color: chrome.text, fontSize: font.size.sm, fontWeight: font.weight.semibold, letterSpacing: '0.02em' }}>Rec</span>}

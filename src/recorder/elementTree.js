@@ -103,7 +103,7 @@ export function nameOf(el) {
 // The panels and the steps name an element by what a person SEES of it (its words, its
 // label, the card it sits in), never by a name from the site's code: "inventory item
 // price" and "pricebar" mean something to whoever wrote the page and to nobody else
-// (owner's review, 2026-11-28).
+//.
 const INTERACTIVE = new Set(['Button', 'Link', 'Tab', 'Menu item', 'Option', 'Checkbox', 'Switch', 'Dropdown']);
 const tagName = (el) => String(el?.tagName || '').toLowerCase();
 const isField = (el) => { const t = tagName(el); return t === 'textarea' || t === 'select' || (t === 'input' && kindOf(el) === 'Field'); };
@@ -689,9 +689,8 @@ export function pageDateOrder(doc = document) {
 // `remembered`: the values this recording has remembered so far ({ NAME: value }); a text
 // or a field that shows one of them is offered as "is the remembered NAME".
 // `full`: also how it looks (colours, sizes), style names, hidden labels from the page's
-// code, how many like it and the keyboard focus. The recorder does not offer those (owner,
-// 2026-11-28: "why are we having css validations in element has, we have figma
-// integrations right? dont complicate"); the rules themselves still replay.
+// code, how many like it and the keyboard focus. The recorder does not offer those
+// (how things look is checked against the Figma design); the rules themselves still replay.
 export function factOptions(el, { remembered = {}, full = false } = {}) {
   const countSelector = countSelectorFor(el);
   const picture = tagName(el) === 'img';

@@ -409,7 +409,7 @@ test('Stop during a step: that step fails with the reason, the rest are reported
   assert.equal(env.runner.isReplaying(), false);
 });
 
-// Owner, 2026-12-18: the bar said "Stopping the test…" for as long as it took to report every
+// The bar once said "Stopping the test…" for as long as it took to report every
 // step that was left, one request each. The page hears the end first.
 test('Stop: the page is told at once, before the steps that were left are reported, and only once', async () => {
   seq = 0;

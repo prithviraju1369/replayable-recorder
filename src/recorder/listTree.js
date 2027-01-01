@@ -60,7 +60,7 @@ export function relativeSelector(item, el, items = [item]) {
 
 // How a selection is called in a step: by what its values read ("values like “$29.99”"),
 // or by their kind when the kind says something ("buttons", "rows"). Never by a name from
-// the site's code ("inventory item price"): owner's review, 2026-11-28.
+// the site's code ("inventory item price").
 const PLAIN_KINDS = new Set(['Box', 'Text']);
 // `all`: the things the list takes, when they are at hand. Buttons or links that all say
 // the same are named by their words: "the buttons “Add to cart”" ("Check buttons: 6 items

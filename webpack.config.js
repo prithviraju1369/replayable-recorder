@@ -2,11 +2,12 @@ const path = require('path');
 const webpack = require('webpack');
 
 // THE place to point the extension at a server. Defaults: the server you run on your own
-// computer (API on :5001, dashboard on :3000). To use other addresses, build with e.g.
-//   REPLAY_API_URL=http://localhost:8080 REPLAY_DASHBOARD_URL=http://localhost:8081 npm run build
-const strip = (u) => String(u).trim().replace(/\/api\/?$|\/+$/, '');
-const API_URL = strip(process.env.REPLAY_API_URL || 'http://localhost:5001');
-const DASHBOARD_URL = strip(process.env.REPLAY_DASHBOARD_URL || 'http://localhost:3000');
+// computer (API on :5001, dashboard on :3000). For a server elsewhere, build with
+//   REPLAY_API_URL=https://replayable.your-company.example npm run build
+// The dashboard is taken to be at the same address (scripts/addresses.cjs); when it is not, add
+//   REPLAY_DASHBOARD_URL=…
+const { addresses } = require('./scripts/addresses.cjs');
+const { api: API_URL, dashboard: DASHBOARD_URL } = addresses(process.env);
 const CopyWebpackPlugin = require('copy-webpack-plugin');
 const HtmlWebpackPlugin = require('html-webpack-plugin');
 const { readableAxe } = require('./scripts/axeForStore.cjs');

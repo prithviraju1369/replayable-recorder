@@ -148,7 +148,7 @@ export function targetName(locators = []) {
 }
 
 // ── What the page asked its server, in words a person who is not technical reads ──
-//. A request is named by its address without codes ("orders"), what it
+// A request is named by its address without codes ("orders"), what it
 // does by its method, its answer by whether it worked; the technical form stays in a tooltip.
 const ASKS = { GET: 'Asked for', HEAD: 'Asked for', POST: 'Sent', PUT: 'Saved', PATCH: 'Changed', DELETE: 'Deleted' };
 export function requestName(address) {

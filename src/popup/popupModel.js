@@ -113,7 +113,6 @@ export function runPlan(route, { preferBrowser = false } = {}) {
   // Nothing of the organization's can take it now: this browser is the place that is left.
   const why = route.reason === 'localhost' ? 'It opens a site on this computer, and the desktop app is not open here.'
     : route.reason === 'private-address' ? 'It opens a site on your own network, and no computer of yours is online.'
-    : route.reason === 'credits' ? 'No computer of yours is online, and your cloud minutes are used up.'
     : Number(route.computers) === 0 ? 'No computer is connected yet.'
     : 'No computer of yours is online.';
   return { where: 'browser', browserOffered: false, line: `Runs in this browser. ${why} Open the Replayable desktop app to run tests in the background.` };

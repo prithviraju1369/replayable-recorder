@@ -202,7 +202,7 @@ test('a cell that holds an amount is named by the label beside it, a cell of wor
   assert.equal(nameOf(d.getElementById('yr')), '31 Dec', 'a cell of digits before it is not a label');
 });
 
-// ── Suggestions first: the few checks that fit what was clicked (owner's review, 2026-11-28) ──
+// ── Suggestions first: the few checks that fit what was clicked ──
 test('what is offered first fits what was clicked: a price, a button, a field', async () => {
   const { plainTitle, plainTarget } = await import('./elementTree.js');
   const { window } = new JSDOM(`<!doctype html><body>

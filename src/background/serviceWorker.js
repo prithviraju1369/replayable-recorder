@@ -312,7 +312,7 @@ async function desktopAppRunning() {
 }
 // Returns { where: 'desktop' | 'tab', url }.
 // `beside`: the tab the person is on stays in front, and the page opens in a tab right
-// after it (Stop: they are still on the site they were testing; owner, 2026-12-18).
+// after it (Stop: they are still on the site they were testing).
 async function openDashboardPath(dashboardPath, backend, { beside = null } = {}) {
   const url = `${await resolveDashboardUrl(backend)}${dashboardPath}`;
   if (await desktopAppRunning()) {
@@ -884,8 +884,8 @@ async function beginRecording({ projectId, title, tabId, insert = null }) {
   // `starting` until the page has answered RECORDER_START. On a page that is still loading
   // that takes seconds, and the page's own script loads in between: it saw "this tab is
   // being recorded" beside the PREVIOUS test (closed), took the recording for lost and
-  // ended the new one with "The recording ended by itself" (owner, 2026-12-18: "recording
-  // stopped but I just started recording"). While `starting`, a page that loads waits for
+  // ended the new one with "The recording ended by itself" although the
+  // person had just started recording. While `starting`, a page that loads waits for
   // RECORDER_START (content/index.js restoreIfRecording) and RECORDING_LOST is refused.
   state.isRecording = true; state.starting = true; state.isPaused = false; state.pausedUrl = null; state.tabId = tabId; state.capturedHeaders = {};
   state.navigation = null; state.lastInteractionAt = null; state.actionCount = 0; state.stepCount = 0;

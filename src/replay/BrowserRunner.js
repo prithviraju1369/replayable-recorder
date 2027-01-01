@@ -110,7 +110,7 @@ export function createBrowserRunner(deps) {
   const STOP = Object.freeze({ stopRun: true });
   // The page is told the run ended the moment Stop takes effect (`tellStopped` in execute),
   // not after every step left has been reported to the platform: with a long test that
-  // took many seconds, and the bar said "Stopping the test…" all that time (owner, 2026-12-18).
+  // took many seconds, and the bar said "Stopping the test…" all that time.
   let doneTold = false;
   // The platform has the run as stopped (services/stopService.js there): it takes nothing more of it, so
   // nothing more is sent. `stopWords`: who stopped it, as the page says it.
